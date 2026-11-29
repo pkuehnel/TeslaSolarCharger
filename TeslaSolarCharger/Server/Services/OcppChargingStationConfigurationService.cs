@@ -1,12 +1,12 @@
 ﻿using Microsoft.EntityFrameworkCore;
 using TeslaSolarCharger.Model.Contracts;
-using TeslaSolarCharger.Server.Dtos.Ocpp;
 using TeslaSolarCharger.Server.Services.Contracts;
 using TeslaSolarCharger.Shared.Contracts;
 using TeslaSolarCharger.Shared.Dtos;
 using TeslaSolarCharger.Shared.Dtos.ChargingStation;
 using TeslaSolarCharger.Shared.Dtos.Contracts;
 using TeslaSolarCharger.Shared.Enums;
+using TeslaSolarCharger.Shared.Helper;
 
 namespace TeslaSolarCharger.Server.Services;
 
@@ -304,6 +304,21 @@ public class OcppChargingStationConfigurationService(ILogger<OcppChargingStation
         progress.Value = totalSteps;
     }
 
+    public async Task<DtoSlowestChargingStation?> GetSlowestChargingStation()
+    {
+        logger.LogTrace("{method}()", nameof(GetSlowestChargingStation));
+        //Only stations that are actually controlled slow down the power changes, and only if they need a longer interval
+        //than the default.
+        var slowestChargingStation = await teslaSolarChargerContext.OcppChargingStations
+            .Where(s => s.MeterValueSampleIntervalSeconds > OcppMeterValueIntervalHelper.DefaultMeterValueSampleIntervalSeconds
+                        && s.Connectors.Any(c => c.ShouldBeManaged))
+            .OrderByDescending(s => s.MeterValueSampleIntervalSeconds)
+            .ThenBy(s => s.ChargepointId)
+            .Select(s => new DtoSlowestChargingStation(s.ChargepointId, s.MeterValueSampleIntervalSeconds!.Value))
+            .FirstOrDefaultAsync().ConfigureAwait(false);
+        return slowestChargingStation;
+    }
+
     public async Task AddChargingStationIfNotExisting(string chargepointId, CancellationToken cancellationToken)
     {
         logger.LogTrace("{method}({chargepointId})", nameof(AddChargingStationIfNotExisting), chargepointId);
@@ -316,78 +331,24 @@ public class OcppChargingStationConfigurationService(ILogger<OcppChargingStation
             existingChargingStation = new(chargepointId);
             teslaSolarChargerContext.OcppChargingStations.Add(existingChargingStation);
         }
-        var reconfigurationRequiredResult = await ocppChargePointConfigurationService.IsReconfigurationRequired(chargepointId, cancellationToken);
-        if (reconfigurationRequiredResult.HasError)
+        var meterValueConfiguration = await ocppChargePointConfigurationService.ConfigureMeterValues(chargepointId, cancellationToken);
+        if (meterValueConfiguration.HasError)
         {
-            logger.LogError("Could not check if reconfiguration is required for charge point {chargePointId}. Error message: {errorMessage}", chargepointId, reconfigurationRequiredResult.ErrorMessage);
+            logger.LogError("Charging station {chargePointId} is not configured: {errorMessage}", chargepointId, meterValueConfiguration.ErrorMessage);
             return;
         }
-        if (reconfigurationRequiredResult.Data == true)
+        //Can not be null if HasError is false
+        var meterValueSampleInterval = meterValueConfiguration.Data!.MeterValueSampleIntervalSeconds;
+        existingChargingStation.MeterValueSampleIntervalSeconds = meterValueSampleInterval;
+        if (meterValueSampleInterval > OcppMeterValueIntervalHelper.DefaultMeterValueSampleIntervalSeconds)
         {
-            var rebootIsRequired = false;
-            logger.LogInformation("Reconfiguration is required for charge point {chargePointId}.", chargepointId);
-            var meterValueSampledDataResult = await ocppChargePointConfigurationService.SetMeterValuesSampledDataConfiguration(chargepointId, cancellationToken);
-            if (meterValueSampledDataResult.HasError)
-            {
-                logger.LogError("Could not set MeterValuesSampledDataConfiguration for charge point {chargePointId}. Error message: {errorMessage}", chargepointId, meterValueSampledDataResult.ErrorMessage);
-                return;
-            }
-            //Can not be null if HasError is false
-            if (meterValueSampledDataResult.Data!.Status == ConfigurationStatus.RebootRequired)
-            {
-                rebootIsRequired = true;
-            }
-            var meterValueSampleIntervallResult = await ocppChargePointConfigurationService.SetMeterValuesSampleIntervalConfiguration(chargepointId, cancellationToken);
-            if (meterValueSampleIntervallResult.HasError)
-            {
-                logger.LogError("Could not set MeterValuesSampleIntervalConfiguration for charge point {chargePointId}. Error message: {errorMessage}", chargepointId, meterValueSampleIntervallResult.ErrorMessage);
-                return;
-            }
-            //Can not be null if HasError is false
-            if (meterValueSampleIntervallResult.Data!.Status == ConfigurationStatus.RebootRequired)
-            {
-                rebootIsRequired = true;
-            }
-            var clockAlignedDataResult = await ocppChargePointConfigurationService.SetMeterValuesClockAligedDataConfiguration(chargepointId, cancellationToken);
-            if (clockAlignedDataResult.HasError)
-            {
-                logger.LogError("Could not set MeterValuesClockAligedDataConfiguration for charge point {chargePointId}. Error message: {errorMessage}", chargepointId, meterValueSampledDataResult.ErrorMessage);
-                return;
-            }
-            //Can not be null if HasError is false
-            if (clockAlignedDataResult.Data!.Status == ConfigurationStatus.RebootRequired)
-            {
-                rebootIsRequired = true;
-            }
-            var clockAlignedDataIntervalResult = await ocppChargePointConfigurationService.SetMeterValuesClockAlignedIntervalConfiguration(chargepointId, cancellationToken);
-            if (clockAlignedDataIntervalResult.HasError)
-            {
-                logger.LogError("Could not set MeterValuesClockAlignedIntervalConfiguration for charge point {chargePointId}. Error message: {errorMessage}", chargepointId, meterValueSampleIntervallResult.ErrorMessage);
-                return;
-            }
-            //Can not be null if HasError is false
-            if (clockAlignedDataIntervalResult.Data!.Status == ConfigurationStatus.RebootRequired)
-            {
-                rebootIsRequired = true;
-            }
-            if (rebootIsRequired)
-            {
-                var rebootResult = await ocppChargePointConfigurationService.RebootCharger(chargepointId, cancellationToken);
-                if (rebootResult.HasError)
-                {
-                    logger.LogError("Could not reboot charge point {chargePointId}. Error message: {errorMessage}", chargepointId, rebootResult.ErrorMessage);
-                    return;
-                }
-            }
-        }
-        else
-        {
-            logger.LogInformation("Reconfiguration is not required for charge point {chargePointId}.", chargepointId);
+            logger.LogWarning("Charge point {chargePointId} only accepted a meter value sample interval of {interval} seconds, power changes wait at least {minimum} seconds.",
+                chargepointId, meterValueSampleInterval, OcppMeterValueIntervalHelper.MinimumSkipPowerChangesSeconds(meterValueSampleInterval));
         }
         var numberOfConnectors = await ocppChargePointConfigurationService.NumberOfConnectors(chargepointId, cancellationToken);
         if (numberOfConnectors.HasError)
         {
-            logger.LogError("Could not get number of connectors for charge point {chargePointId}. Error message: {errorMessage}", chargepointId, numberOfConnectors.ErrorMessage);
+            logger.LogError("Charging station {chargePointId} is not configured: could not read NumberOfConnectors. Error message: {errorMessage}", chargepointId, numberOfConnectors.ErrorMessage);
             return;
         }
         if (numberOfConnectors.Data > existingChargingStation.Connectors.Count)
@@ -411,10 +372,22 @@ public class OcppChargingStationConfigurationService(ILogger<OcppChargingStation
         var canSwitchPhases = await ocppChargePointConfigurationService.CanSwitchBetween1And3Phases(chargepointId, cancellationToken);
         if (canSwitchPhases.HasError)
         {
-            logger.LogError("Could not get can switch phases for charge point {chargePointId}. Error message: {errorMessage}", chargepointId, numberOfConnectors.ErrorMessage);
+            logger.LogError("Charging station {chargePointId} is not configured: could not read ConnectorSwitch3to1PhaseSupported. Error message: {errorMessage}", chargepointId, canSwitchPhases.ErrorMessage);
             return;
         }
         existingChargingStation.CanSwitchBetween1And3Phases = canSwitchPhases.Data;
         await teslaSolarChargerContext.SaveChangesAsync(cancellationToken);
+        logger.LogInformation("Charging station {chargePointId} is configured with a meter value sample interval of {interval} seconds.",
+            chargepointId, meterValueSampleInterval);
+        //Only after saving: once the charge point reboots it does not answer any further requests, and everything read
+        //above has to be stored by then.
+        if (meterValueConfiguration.Data.RebootRequired)
+        {
+            var rebootResult = await ocppChargePointConfigurationService.RebootCharger(chargepointId, cancellationToken);
+            if (rebootResult.HasError)
+            {
+                logger.LogError("Could not reboot charge point {chargePointId}. Error message: {errorMessage}", chargepointId, rebootResult.ErrorMessage);
+            }
+        }
     }
 }

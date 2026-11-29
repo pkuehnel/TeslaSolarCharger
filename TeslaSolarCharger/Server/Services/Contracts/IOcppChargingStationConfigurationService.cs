@@ -10,4 +10,9 @@ public interface IOcppChargingStationConfigurationService
     Task DeleteChargingStation(int chargingStationId);
     Task<List<DtoChargingStationConnector>> GetChargingStationConnectors(int chargingStationId);
     Task<Dictionary<int, string>> GetCarOptions();
+    /// <summary>
+    /// The managed charging station with the longest MeterValueSampleInterval above the default of five seconds, or
+    /// null if there is none. It determines the minimum time between power changes.
+    /// </summary>
+    Task<DtoSlowestChargingStation?> GetSlowestChargingStation();
 }

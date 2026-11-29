@@ -30,6 +30,14 @@ public class BaseConfigurationBasePropertyLocalization : PropertyLocalizationReg
                 "Leistungsänderungen überspringen, wenn die letzte Anpassung neuer als Sekunden ist",
                 "Seien Sie vorsichtig bei Werten unter 25 Sekunden, da Fahrzeuge oder Ladestationen möglicherweise Zeit benötigen, um die Leistung anzupassen."));
 
+        Register(x => x.OcppMaxMeterValueIntervalSeconds,
+            new PropertyLocalizationTranslation(LanguageCodes.English,
+                "Max. OCPP meter value interval",
+                "OCPP charging stations are asked to send meter values every 5 seconds. If a charging station rejects that, the interval is raised in 5 second steps up to this value. This is also the interval of the clock aligned meter values. If a charging station needs a longer interval than 5 seconds, power changes wait at least 3.5 times that interval. Changes take effect when the charging stations reconnect. Leave empty for the default (60 s)."),
+            new PropertyLocalizationTranslation(LanguageCodes.German,
+                "Max. OCPP-Messwertintervall",
+                "OCPP-Ladestationen werden gebeten, alle 5 Sekunden Messwerte zu senden. Lehnt eine Ladestation das ab, wird das Intervall in 5-Sekunden-Schritten bis zu diesem Wert erhöht. Dies ist auch das Intervall der uhrzeitbasierten Messwerte. Braucht eine Ladestation ein längeres Intervall als 5 Sekunden, warten Leistungsänderungen mindestens das 3,5-Fache dieses Intervalls. Änderungen wirken, sobald sich die Ladestationen neu verbinden. Leer lassen für den Standardwert (60 s)."));
+
         Register(x => x.PvValueUpdateIntervalSeconds,
             new PropertyLocalizationTranslation(LanguageCodes.English,
                 "Solar power refresh interval",

@@ -138,6 +138,7 @@ else
                 <GenericInput T="int"
                               For="() => _dtoBaseConfiguration.Item.SkipPowerChangesOnLastAdjustmentNewerThanSeconds"
                               OnValueChanged="StateHasChanged"/>
+                <GenericInput T="int?" For="() => _dtoBaseConfiguration.Item.OcppMaxMeterValueIntervalSeconds" />
                 <GenericInput For="() => _dtoBaseConfiguration.Item.PvValueUpdateIntervalSeconds" />
                 <GenericInput For="() => _dtoBaseConfiguration.Item.MaxModbusErrorBackoffDuration" />
                 <GenericInput For="() => _dtoBaseConfiguration.Item.MinutesUntilSwitchOn" />
