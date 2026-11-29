@@ -8,35 +8,49 @@ using Moq;
 using TeslaSolarCharger.Server.Dtos.Ocpp;
 using TeslaSolarCharger.Server.Services;
 using TeslaSolarCharger.Server.Services.Contracts;
+using TeslaSolarCharger.Shared.Contracts;
 using Xunit;
 
 namespace TeslaSolarCharger.Tests.Services.Server.Ocpp;
 
 /// <summary>
 /// Some charge points (e.g. Easee) reject a MeterValueSampleInterval of five seconds and only answer one key per
-/// GetConfiguration. The configuration has to cope with both without treating them as unconfigured forever.
+/// GetConfiguration. The interval is raised in five second steps, re-tested on every connect, and a charge point is only
+/// configured once every key is accepted.
 /// </summary>
 public class OcppChargePointConfigurationServiceTests
 {
     private const string ChargePointId = "CP1";
     private const string IntervalKey = "MeterValueSampleInterval";
+    private const string ClockAlignedIntervalKey = "ClockAlignedDataInterval";
+    private const string SampledDataKey = "MeterValuesSampledData";
+    private const string AlignedDataKey = "MeterValuesAlignedData";
 
     private readonly Mock<IOcppWebSocketConnectionHandlingService> _connection = new();
+    private readonly Mock<IConfigurationWrapper> _configurationWrapper = new();
     private readonly List<ChangeConfigurationRequest> _changeRequests = new();
     private readonly List<GetConfigurationRequest> _getRequests = new();
 
-    /// <summary>What the fake charge point currently reports per key.</summary>
+    /// <summary>What the fake charge point currently reports per key; a fully configured one by default.</summary>
     private readonly Dictionary<string, string?> _chargePointValues = new()
     {
         { IntervalKey, "5" },
-        { "ClockAlignedDataInterval", "60" },
-        { "MeterValuesSampledData", "Power.Active.Import,Current.Import,Voltage" },
-        { "MeterValuesAlignedData", "Voltage,Power.Active.Import,Current.Import" },
+        { ClockAlignedIntervalKey, "60" },
+        { SampledDataKey, "Power.Active.Import,Current.Import,Voltage" },
+        { AlignedDataKey, "Voltage,Power.Active.Import,Current.Import" },
     };
+
+    public OcppChargePointConfigurationServiceTests()
+    {
+        _configurationWrapper.Setup(w => w.OcppMaxMeterValueIntervalSeconds()).Returns(60);
+        ChargePointAnswersGetConfiguration();
+        ChargePointAnswersChangeConfiguration(_ => ConfigurationStatus.Accepted);
+    }
 
     private OcppChargePointConfigurationService NewService() => new(
         Mock.Of<ILogger<OcppChargePointConfigurationService>>(),
-        _connection.Object);
+        _connection.Object,
+        _configurationWrapper.Object);
 
     private void ChargePointAnswersChangeConfiguration(Func<ChangeConfigurationRequest, ConfigurationStatus> answer)
     {
@@ -67,60 +81,64 @@ public class OcppChargePointConfigurationServiceTests
             });
     }
 
-    private static ConfigurationStatus AcceptFrom(ChangeConfigurationRequest request, int minimumInterval)
-        => int.Parse(request.Value) >= minimumInterval ? ConfigurationStatus.Accepted : ConfigurationStatus.Rejected;
+    /// <summary>Like an Easee: rejects intervals below <paramref name="minimumInterval"/>, accepts everything else.</summary>
+    private static ConfigurationStatus IntervalsFrom(ChangeConfigurationRequest request, int minimumInterval,
+        ConfigurationStatus acceptedStatus = ConfigurationStatus.Accepted)
+        => request.Key == IntervalKey && int.Parse(request.Value) < minimumInterval ? ConfigurationStatus.Rejected : acceptedStatus;
+
+    private IEnumerable<string> IntervalRequests() => _changeRequests.Where(r => r.Key == IntervalKey).Select(r => r.Value);
 
     [Fact]
     public async Task AChargePointAcceptingFiveSecondsIsAskedOnlyOnce()
     {
-        ChargePointAnswersChangeConfiguration(_ => ConfigurationStatus.Accepted);
-
         var result = await NewService().SetMeterValuesSampleIntervalConfiguration(ChargePointId, CancellationToken.None);
 
         Assert.False(result.HasError);
         Assert.Equal(new DtoMeterValueSampleIntervalChange(5, ConfigurationStatus.Accepted), result.Data);
-        Assert.Equal(new[] { "5", }, _changeRequests.Select(r => r.Value));
-        Assert.All(_changeRequests, r => Assert.Equal(IntervalKey, r.Key));
+        Assert.Equal(new[] { "5", }, IntervalRequests());
     }
 
     [Fact]
     public async Task ARejectedIntervalIsRaisedInFiveSecondSteps()
     {
-        ChargePointAnswersChangeConfiguration(r => int.Parse(r.Value) >= 15 ? ConfigurationStatus.RebootRequired : ConfigurationStatus.Rejected);
+        ChargePointAnswersChangeConfiguration(r => IntervalsFrom(r, 15, ConfigurationStatus.RebootRequired));
 
         var result = await NewService().SetMeterValuesSampleIntervalConfiguration(ChargePointId, CancellationToken.None);
 
         Assert.False(result.HasError);
         Assert.Equal(new DtoMeterValueSampleIntervalChange(15, ConfigurationStatus.RebootRequired), result.Data);
-        Assert.Equal(new[] { "5", "10", "15", }, _changeRequests.Select(r => r.Value));
+        Assert.Equal(new[] { "5", "10", "15", }, IntervalRequests());
     }
 
-    [Fact]
-    public async Task TheLongestIntervalIsStillOffered()
+    [Theory]
+    [InlineData(60, 12)]
+    [InlineData(120, 24)]
+    public async Task NothingLongerThanTheConfiguredMaximumIsOffered(int maximum, int expectedAttempts)
     {
-        ChargePointAnswersChangeConfiguration(r => AcceptFrom(r, 60));
-
-        var result = await NewService().SetMeterValuesSampleIntervalConfiguration(ChargePointId, CancellationToken.None);
-
-        Assert.False(result.HasError);
-        Assert.Equal(60, result.Data!.IntervalSeconds);
-        Assert.Equal(12, _changeRequests.Count);
-    }
-
-    [Fact]
-    public async Task NothingLongerThanTheUpperBoundIsOffered()
-    {
+        _configurationWrapper.Setup(w => w.OcppMaxMeterValueIntervalSeconds()).Returns(maximum);
         ChargePointAnswersChangeConfiguration(_ => ConfigurationStatus.Rejected);
 
         var result = await NewService().SetMeterValuesSampleIntervalConfiguration(ChargePointId, CancellationToken.None);
 
         Assert.True(result.HasError);
-        Assert.Null(result.Data);
-        Assert.Equal(Enumerable.Range(1, 12).Select(i => (i * 5).ToString()), _changeRequests.Select(r => r.Value));
+        Assert.Equal(ConfigurationStatus.Rejected, result.Data!.Status);
+        Assert.Equal(Enumerable.Range(1, expectedAttempts).Select(i => (i * 5).ToString()), IntervalRequests());
     }
 
     [Fact]
-    public async Task NotSupportedEndsTheAttempts()
+    public async Task TheConfiguredMaximumIsStillOffered()
+    {
+        _configurationWrapper.Setup(w => w.OcppMaxMeterValueIntervalSeconds()).Returns(120);
+        ChargePointAnswersChangeConfiguration(r => IntervalsFrom(r, 120));
+
+        var result = await NewService().SetMeterValuesSampleIntervalConfiguration(ChargePointId, CancellationToken.None);
+
+        Assert.False(result.HasError);
+        Assert.Equal(120, result.Data!.IntervalSeconds);
+    }
+
+    [Fact]
+    public async Task NotSupportedEndsTheSteps()
     {
         //A longer interval does not make an unsupported key supported.
         ChargePointAnswersChangeConfiguration(_ => ConfigurationStatus.NotSupported);
@@ -128,11 +146,12 @@ public class OcppChargePointConfigurationServiceTests
         var result = await NewService().SetMeterValuesSampleIntervalConfiguration(ChargePointId, CancellationToken.None);
 
         Assert.True(result.HasError);
+        Assert.Equal(ConfigurationStatus.NotSupported, result.Data!.Status);
         Assert.Single(_changeRequests);
     }
 
     [Fact]
-    public async Task ACommunicationErrorEndsTheAttempts()
+    public async Task NoAnswerEndsTheStepsWithoutData()
     {
         _connection.Setup(c => c.SendRequestAsync<ChangeConfigurationResponse>(ChargePointId, "ChangeConfiguration",
                 It.IsAny<object>(), It.IsAny<CancellationToken>()))
@@ -141,85 +160,221 @@ public class OcppChargePointConfigurationServiceTests
         var result = await NewService().SetMeterValuesSampleIntervalConfiguration(ChargePointId, CancellationToken.None);
 
         Assert.True(result.HasError);
+        Assert.Null(result.Data);
         _connection.Verify(c => c.SendRequestAsync<ChangeConfigurationResponse>(ChargePointId, "ChangeConfiguration",
             It.IsAny<object>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
-    public async Task AFullyConfiguredChargePointNeedsNoReconfiguration()
+    public async Task AFullyConfiguredChargePointIsNotChanged()
     {
-        ChargePointAnswersGetConfiguration();
-
-        var result = await NewService().IsReconfigurationRequired(ChargePointId, 5, CancellationToken.None);
+        var result = await NewService().ConfigureMeterValues(ChargePointId, CancellationToken.None);
 
         Assert.False(result.HasError);
-        Assert.False(result.Data);
+        Assert.Equal(new DtoChargePointMeterValueConfiguration(5, false), result.Data);
+        Assert.Empty(_changeRequests);
     }
 
     [Fact]
     public async Task EveryKeyIsRequestedOnItsOwn()
     {
         //Easee reports GetConfigurationMaxKeys = 1.
-        ChargePointAnswersGetConfiguration();
-
-        await NewService().IsReconfigurationRequired(ChargePointId, 5, CancellationToken.None);
+        await NewService().ConfigureMeterValues(ChargePointId, CancellationToken.None);
 
         Assert.Equal(4, _getRequests.Count);
         Assert.All(_getRequests, r => Assert.Single(r.Key!));
     }
 
     [Fact]
-    public async Task TheStoredAcceptedIntervalCountsAsConfigured()
+    public async Task OnlyKeysWithADifferentValueAreChanged()
     {
-        //Otherwise a charge point that only accepted 15 s would be reconfigured on every connect.
-        _chargePointValues[IntervalKey] = "15";
-        ChargePointAnswersGetConfiguration();
+        _chargePointValues[SampledDataKey] = "Current.Import,Current.Offered,Energy.Active.Import.Register,Power.Active.Import,Temperature,Voltage";
 
-        var result = await NewService().IsReconfigurationRequired(ChargePointId, 15, CancellationToken.None);
+        var result = await NewService().ConfigureMeterValues(ChargePointId, CancellationToken.None);
 
-        Assert.False(result.Data);
-    }
-
-    [Theory]
-    [InlineData("10")]
-    [InlineData("0")]
-    [InlineData(null)]
-    [InlineData("abc")]
-    public async Task ADifferentIntervalRequiresReconfiguration(string? reportedInterval)
-    {
-        _chargePointValues[IntervalKey] = reportedInterval;
-        ChargePointAnswersGetConfiguration();
-
-        var result = await NewService().IsReconfigurationRequired(ChargePointId, 5, CancellationToken.None);
-
-        Assert.True(result.Data);
-    }
-
-    [Theory]
-    [InlineData("ClockAlignedDataInterval", "0")]
-    [InlineData("MeterValuesSampledData", "Current.Import,Current.Offered,Energy.Active.Import.Register,Power.Active.Import,Temperature,Voltage")]
-    [InlineData("MeterValuesAlignedData", "Power.Active.Import")]
-    public async Task ADifferentValueOfAnyOtherKeyRequiresReconfiguration(string key, string reportedValue)
-    {
-        _chargePointValues[key] = reportedValue;
-        ChargePointAnswersGetConfiguration();
-
-        var result = await NewService().IsReconfigurationRequired(ChargePointId, 5, CancellationToken.None);
-
-        Assert.True(result.Data);
+        Assert.False(result.HasError);
+        var change = Assert.Single(_changeRequests);
+        Assert.Equal(SampledDataKey, change.Key);
+        Assert.Equal("Power.Active.Import,Current.Import,Voltage", change.Value);
     }
 
     [Fact]
-    public async Task AllKeysAreReadEvenAfterTheFirstMismatch()
+    public async Task AnUnreportedMeterValueDataKeyIsLeftAlone()
     {
-        //So one log shows the value of every key.
+        //A charge point that does not report the measurands is not asked to change them (before, they were only written
+        //when another key needed a change).
+        _chargePointValues[AlignedDataKey] = null;
+
+        var result = await NewService().ConfigureMeterValues(ChargePointId, CancellationToken.None);
+
+        Assert.False(result.HasError);
+        Assert.Empty(_changeRequests);
+    }
+
+    [Fact]
+    public async Task TheClockAlignedIntervalUsesTheConfiguredMaximum()
+    {
+        _configurationWrapper.Setup(w => w.OcppMaxMeterValueIntervalSeconds()).Returns(120);
+
+        var result = await NewService().ConfigureMeterValues(ChargePointId, CancellationToken.None);
+
+        Assert.False(result.HasError);
+        var change = Assert.Single(_changeRequests);
+        Assert.Equal(ClockAlignedIntervalKey, change.Key);
+        Assert.Equal("120", change.Value);
+    }
+
+    [Fact]
+    public async Task TheIntervalIsReTestedFromFiveSecondsOnEveryConnect()
+    {
+        //A firmware update may allow five seconds again.
+        _chargePointValues[IntervalKey] = "15";
+
+        var result = await NewService().ConfigureMeterValues(ChargePointId, CancellationToken.None);
+
+        Assert.Equal(5, result.Data!.MeterValueSampleIntervalSeconds);
+        Assert.Equal(new[] { "5", }, IntervalRequests());
+    }
+
+    [Fact]
+    public async Task AnEaseeEndsUpWithTheShortestAcceptedInterval()
+    {
         _chargePointValues[IntervalKey] = "0";
-        ChargePointAnswersGetConfiguration();
+        ChargePointAnswersChangeConfiguration(r => IntervalsFrom(r, 15));
 
-        var result = await NewService().IsReconfigurationRequired(ChargePointId, 5, CancellationToken.None);
+        var result = await NewService().ConfigureMeterValues(ChargePointId, CancellationToken.None);
 
-        Assert.True(result.Data);
-        Assert.Equal(4, _getRequests.Count);
+        Assert.False(result.HasError);
+        Assert.Equal(new DtoChargePointMeterValueConfiguration(15, false), result.Data);
+        Assert.Equal(new[] { "5", "10", "15", }, IntervalRequests());
+    }
+
+    [Fact]
+    public async Task KeepingTheSameIntervalDoesNotRebootTheChargePoint()
+    {
+        //Re-tested on every connect: a charge point that answers RebootRequired for the interval it already has would
+        //otherwise be rebooted on every connect.
+        _chargePointValues[IntervalKey] = "15";
+        ChargePointAnswersChangeConfiguration(r => IntervalsFrom(r, 15, ConfigurationStatus.RebootRequired));
+
+        var result = await NewService().ConfigureMeterValues(ChargePointId, CancellationToken.None);
+
+        Assert.Equal(new DtoChargePointMeterValueConfiguration(15, false), result.Data);
+    }
+
+    [Fact]
+    public async Task ChangingTheIntervalCanRequireAReboot()
+    {
+        _chargePointValues[IntervalKey] = "30";
+        ChargePointAnswersChangeConfiguration(r => IntervalsFrom(r, 15, ConfigurationStatus.RebootRequired));
+
+        var result = await NewService().ConfigureMeterValues(ChargePointId, CancellationToken.None);
+
+        Assert.Equal(new DtoChargePointMeterValueConfiguration(15, true), result.Data);
+    }
+
+    [Fact]
+    public async Task ChangingAnotherKeyCanRequireAReboot()
+    {
+        _chargePointValues[ClockAlignedIntervalKey] = "900";
+        ChargePointAnswersChangeConfiguration(_ => ConfigurationStatus.RebootRequired);
+
+        var result = await NewService().ConfigureMeterValues(ChargePointId, CancellationToken.None);
+
+        Assert.Equal(new DtoChargePointMeterValueConfiguration(5, true), result.Data);
+    }
+
+    [Fact]
+    public async Task AllKeysAreAttemptedAndEveryRejectedKeyIsNamed()
+    {
+        _chargePointValues[IntervalKey] = "0";
+        _chargePointValues[ClockAlignedIntervalKey] = "0";
+        _chargePointValues[AlignedDataKey] = "Power.Active.Import";
+        ChargePointAnswersChangeConfiguration(r => r.Key == SampledDataKey ? ConfigurationStatus.Accepted : ConfigurationStatus.Rejected);
+        _chargePointValues[SampledDataKey] = "Voltage";
+
+        var result = await NewService().ConfigureMeterValues(ChargePointId, CancellationToken.None);
+
+        Assert.True(result.HasError);
+        Assert.Null(result.Data);
+        Assert.Contains(IntervalKey, result.ErrorMessage);
+        Assert.Contains(ClockAlignedIntervalKey, result.ErrorMessage);
+        Assert.Contains(AlignedDataKey, result.ErrorMessage);
+        Assert.DoesNotContain(SampledDataKey, result.ErrorMessage);
+        Assert.Contains(_changeRequests, r => r.Key == SampledDataKey);
+        Assert.Contains(_changeRequests, r => r.Key == AlignedDataKey);
+    }
+
+    [Fact]
+    public async Task ANotSupportedKeyIsRejected()
+    {
+        _chargePointValues[ClockAlignedIntervalKey] = "0";
+        ChargePointAnswersChangeConfiguration(r => r.Key == ClockAlignedIntervalKey ? ConfigurationStatus.NotSupported : ConfigurationStatus.Accepted);
+
+        var result = await NewService().ConfigureMeterValues(ChargePointId, CancellationToken.None);
+
+        Assert.True(result.HasError);
+        Assert.Contains(ClockAlignedIntervalKey, result.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task NoAnswerStopsAllFurtherRequests()
+    {
+        //Every further request would only wait for its timeout as well.
+        _chargePointValues[IntervalKey] = "0";
+        _chargePointValues[ClockAlignedIntervalKey] = "0";
+        _connection.Setup(c => c.SendRequestAsync<ChangeConfigurationResponse>(ChargePointId, "ChangeConfiguration",
+                It.IsAny<object>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException("no answer"));
+
+        var result = await NewService().ConfigureMeterValues(ChargePointId, CancellationToken.None);
+
+        Assert.True(result.HasError);
+        _connection.Verify(c => c.SendRequestAsync<ChangeConfigurationResponse>(ChargePointId, "ChangeConfiguration",
+            It.IsAny<object>(), It.IsAny<CancellationToken>()), Times.Once);
+        Assert.Single(_getRequests);
+    }
+
+    [Fact]
+    public async Task NoAnswerToAnotherKeyStopsAllFurtherRequests()
+    {
+        _chargePointValues[ClockAlignedIntervalKey] = "0";
+        _chargePointValues[SampledDataKey] = "Voltage";
+        _connection.Setup(c => c.SendRequestAsync<ChangeConfigurationResponse>(ChargePointId, "ChangeConfiguration",
+                It.IsAny<object>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException("no answer"));
+
+        var result = await NewService().ConfigureMeterValues(ChargePointId, CancellationToken.None);
+
+        Assert.True(result.HasError);
+        //Interval and clock aligned interval were read, nothing after the unanswered change.
+        Assert.Equal(new[] { IntervalKey, ClockAlignedIntervalKey, }, _getRequests.Select(r => r.Key!.Single()));
+        _connection.Verify(c => c.SendRequestAsync<ChangeConfigurationResponse>(ChargePointId, "ChangeConfiguration",
+            It.IsAny<object>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task AnUnreadableLaterKeyIsAnError()
+    {
+        _connection.Setup(c => c.SendRequestAsync<GetConfigurationResponse>(ChargePointId, "GetConfiguration",
+                It.IsAny<object>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, string _, object request, CancellationToken _) =>
+            {
+                var key = ((GetConfigurationRequest)request).Key!.Single();
+                _getRequests.Add((GetConfigurationRequest)request);
+                if (key == ClockAlignedIntervalKey)
+                {
+                    throw new TimeoutException("no answer");
+                }
+                return new GetConfigurationResponse { ConfigurationKey = new List<KeyValue> { new() { Key = key, Value = _chargePointValues[key], }, }, };
+            });
+
+        var result = await NewService().ConfigureMeterValues(ChargePointId, CancellationToken.None);
+
+        Assert.True(result.HasError);
+        Assert.Null(result.Data);
+        Assert.Equal(2, _getRequests.Count);
+        Assert.Empty(_changeRequests);
     }
 
     [Fact]
@@ -229,9 +384,10 @@ public class OcppChargePointConfigurationServiceTests
                 It.IsAny<object>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new TimeoutException("no answer"));
 
-        var result = await NewService().IsReconfigurationRequired(ChargePointId, 5, CancellationToken.None);
+        var result = await NewService().ConfigureMeterValues(ChargePointId, CancellationToken.None);
 
         Assert.True(result.HasError);
         Assert.Null(result.Data);
+        Assert.Empty(_changeRequests);
     }
 }

@@ -11,8 +11,9 @@ public class OcppChargingStation
     public string ChargepointId { get; set; }
     public bool? CanSwitchBetween1And3Phases { get; set; }
     /// <summary>
-    /// The MeterValueSampleInterval in seconds the charge point accepted. Null if it was never negotiated, which is
-    /// treated as the default of five seconds.
+    /// The MeterValueSampleInterval in seconds the charge point accepted on its last successful configuration (re-tested
+    /// on every connect). Null if it has not been configured since this was introduced, treated as the default of five
+    /// seconds.
     /// </summary>
     public int? MeterValueSampleIntervalSeconds { get; set; }
 

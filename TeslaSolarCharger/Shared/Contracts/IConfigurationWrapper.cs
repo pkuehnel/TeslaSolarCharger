@@ -117,6 +117,12 @@ public interface IConfigurationWrapper
     /// set it.
     /// </summary>
     int BleDataRefreshIntervalSeconds();
+    /// <summary>
+    /// Longest OCPP meter value interval in seconds (upper bound for a rejected MeterValueSampleInterval and the
+    /// ClockAlignedDataInterval); <see cref="Dtos.BaseConfiguration.ConfigurationDefaults.OcppMaxMeterValueIntervalSeconds"/>
+    /// when the user never set it.
+    /// </summary>
+    int OcppMaxMeterValueIntervalSeconds();
 
     /// <summary>
     /// Minutes an idle BLE car is not polled via the infotainment system so it can fall asleep. Resolves the nullable

@@ -87,6 +87,23 @@ public class ConfigurationWrapper : TestBase
             () => Assert.Equal(TimeSpan.FromSeconds(expectedSeconds), configurationWrapper.SkipPowerChangesOnLastAdjustmentNewerThan()));
     }
 
+    [Theory]
+    [InlineData(null, 60)]
+    [InlineData(60, 60)]
+    [InlineData(120, 120)]
+    [InlineData(300, 300)]
+    //Only a hand edited file can hold values outside the validated range.
+    [InlineData(10, 60)]
+    [InlineData(1000, 300)]
+    public void OcppMaxMeterValueInterval_UsesTheDefaultAndStaysInRange(int? stored, int expected)
+    {
+        var configurationWrapper = Mock.Create<Shared.Wrappers.ConfigurationWrapper>();
+        var configuration = new DtoBaseConfiguration { OcppMaxMeterValueIntervalSeconds = stored, };
+
+        WithStoredBaseConfiguration(configuration,
+            () => Assert.Equal(expected, configurationWrapper.OcppMaxMeterValueIntervalSeconds()));
+    }
+
     /// <summary>
     /// Null means the user never decided, and since the setting became a default the app collects data over
     /// Bluetooth unless somebody switched it off. An explicit false has to keep switching it off.

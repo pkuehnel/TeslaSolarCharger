@@ -41,4 +41,10 @@ public static class ConfigurationDefaults
     /// values charge less than predicted. Grid charging for planned car charging is not limited by it.
     /// </summary>
     public const int ChargeHomeBatterySocBuffer = -25;
+
+    /// <summary>
+    /// Longest OCPP meter value interval in seconds: the upper bound when a charging station rejects shorter
+    /// MeterValueSampleIntervals, and the ClockAlignedDataInterval. See <see cref="Helper.OcppMeterValueIntervalHelper"/>.
+    /// </summary>
+    public const int OcppMaxMeterValueIntervalSeconds = 60;
 }

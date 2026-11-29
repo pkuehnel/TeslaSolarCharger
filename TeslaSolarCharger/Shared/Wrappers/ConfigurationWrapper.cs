@@ -276,6 +276,15 @@ public class ConfigurationWrapper(
         return value < 1 ? 1 : value;
     }
 
+    public int OcppMaxMeterValueIntervalSeconds()
+    {
+        //Null means the user never decided. Values outside the validated range can only come from a hand edited file and
+        //are clamped into it.
+        var value = GetBaseConfiguration().OcppMaxMeterValueIntervalSeconds ?? ConfigurationDefaults.OcppMaxMeterValueIntervalSeconds;
+        return Math.Clamp(value, OcppMeterValueIntervalHelper.MinMaxMeterValueIntervalSeconds,
+            OcppMeterValueIntervalHelper.MaxMaxMeterValueIntervalSeconds);
+    }
+
     public int BleSleepWindowMinutes()
     {
         //Null means the user never decided, so fall back to the current default. A negative value makes no sense; 0 is

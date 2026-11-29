@@ -140,14 +140,7 @@ public sealed class OcppWebSocketConnectionHandlingService(
             .Select(l => new { l.BooleanValue, l.Timestamp })
             .FirstOrDefaultAsync(cancellationToken);
         logger.LogTrace("Latest plugged in state: {@state}", latestPluggedInState);
-        var meterValueSampleInterval = await context.OcppChargingStationConnectors
-            .Where(c => c.Id == chargingConnectorId)
-            .Select(c => c.OcppChargingStation.MeterValueSampleIntervalSeconds)
-            .FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
-        var connectorState = new DtoOcppConnectorState
-        {
-            MeterValueSampleIntervalSeconds = meterValueSampleInterval,
-        };
+        var connectorState = new DtoOcppConnectorState();
         if (latestPluggedInState != default)
         {
             var latestOtherPluggedInStateBeforeLatestPluggedInState = await context.OcppChargingStationConnectorValueLogs

@@ -11,6 +11,7 @@ using TeslaSolarCharger.Server.Dtos.Ocpp;
 using TeslaSolarCharger.Server.Services;
 using TeslaSolarCharger.Server.Services.Contracts;
 using TeslaSolarCharger.Shared.Contracts;
+using TeslaSolarCharger.Shared.Dtos.ChargingStation;
 using TeslaSolarCharger.Shared.Dtos.Contracts;
 using TeslaSolarCharger.Shared.Dtos.Settings;
 using Xunit;
@@ -18,14 +19,15 @@ using Xunit;
 namespace TeslaSolarCharger.Tests.Services.Server.Ocpp;
 
 /// <summary>
-/// A charging station is only taken over once every configuration key is set. The one tolerance is the
-/// MeterValueSampleInterval: a longer interval the charge point accepted is stored, so reconnects do not loop.
+/// A charging station is only taken over once every configuration key is accepted. The MeterValueSampleInterval it
+/// accepted is stored, as the slowest managed station determines the minimum time between power changes.
 /// </summary>
 public class AddChargingStationMeterValueSampleIntervalTests : TestBase
 {
     private const string ChargePointId = "EH000001";
 
     private readonly Mock<IOcppChargePointConfigurationService> _configuration = new();
+    private readonly OcppChargingStationConfigurationService _service;
 
     public AddChargingStationMeterValueSampleIntervalTests(ITestOutputHelper outputHelper)
         : base(outputHelper)
@@ -38,15 +40,7 @@ public class AddChargingStationMeterValueSampleIntervalTests : TestBase
         _service = new(Moq.Mock.Of<ILogger<OcppChargingStationConfigurationService>>(), Context, _configuration.Object,
             configurationWrapper.Object, Moq.Mock.Of<ISetupStateService>(), settings.Object);
 
-        _configuration.Setup(c => c.IsReconfigurationRequired(ChargePointId, It.IsAny<int>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new Result<bool?>(true, null, null));
-        _configuration.Setup(c => c.SetMeterValuesSampledDataConfiguration(ChargePointId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Answer(ConfigurationStatus.Accepted));
-        _configuration.Setup(c => c.SetMeterValuesClockAligedDataConfiguration(ChargePointId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Answer(ConfigurationStatus.Accepted));
-        _configuration.Setup(c => c.SetMeterValuesClockAlignedIntervalConfiguration(ChargePointId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Answer(ConfigurationStatus.Accepted));
-        IntervalAccepted(5, ConfigurationStatus.Accepted);
+        Configured(5, false);
         _configuration.Setup(c => c.NumberOfConnectors(ChargePointId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new Result<int?>(1, null, null));
         _configuration.Setup(c => c.CanSwitchBetween1And3Phases(ChargePointId, It.IsAny<CancellationToken>()))
@@ -55,22 +49,26 @@ public class AddChargingStationMeterValueSampleIntervalTests : TestBase
             .ReturnsAsync(new Result<object>(new object(), null, null));
     }
 
-    private readonly OcppChargingStationConfigurationService _service;
+    private void Configured(int interval, bool rebootRequired)
+        => _configuration.Setup(c => c.ConfigureMeterValues(ChargePointId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Result<DtoChargePointMeterValueConfiguration>(new(interval, rebootRequired), null, null));
 
-    private static Result<ChangeConfigurationResponse> Answer(ConfigurationStatus status)
-        => status is ConfigurationStatus.Accepted or ConfigurationStatus.RebootRequired
-            ? new(new() { Status = status, }, null, null)
-            : new(new() { Status = status, }, $"The chargepoint responded with configuration status {status}", null);
-
-    private void IntervalAccepted(int interval, ConfigurationStatus status)
-        => _configuration.Setup(c => c.SetMeterValuesSampleIntervalConfiguration(ChargePointId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new Result<DtoMeterValueSampleIntervalChange>(new(interval, status), null, null));
+    private void NotAccepted()
+        => _configuration.Setup(c => c.ConfigureMeterValues(ChargePointId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Result<DtoChargePointMeterValueConfiguration>(null, "The charge point did not accept MeterValueSampleInterval", null));
 
     private async Task<OcppChargingStation?> StoredStation()
     {
         DetachAllEntities();
         return await Context.OcppChargingStations.Include(s => s.Connectors)
             .FirstOrDefaultAsync(s => s.ChargepointId == ChargePointId);
+    }
+
+    private async Task AddStoredStation(int? interval)
+    {
+        Context.OcppChargingStations.Add(new OcppChargingStation(ChargePointId) { MeterValueSampleIntervalSeconds = interval, });
+        await Context.SaveChangesAsync();
+        DetachAllEntities();
     }
 
     [Fact]
@@ -88,57 +86,52 @@ public class AddChargingStationMeterValueSampleIntervalTests : TestBase
     [Fact]
     public async Task ALongerAcceptedIntervalIsStored()
     {
-        IntervalAccepted(15, ConfigurationStatus.Accepted);
+        Configured(15, false);
 
         await _service.AddChargingStationIfNotExisting(ChargePointId, CancellationToken.None);
 
-        var station = await StoredStation();
-        Assert.NotNull(station);
-        Assert.Equal(15, station.MeterValueSampleIntervalSeconds);
+        Assert.Equal(15, (await StoredStation())!.MeterValueSampleIntervalSeconds);
     }
 
     [Fact]
-    public async Task AStationRejectingEveryIntervalIsNotAdded()
+    public async Task AReconnectStoresTheIntervalAcceptedNow()
     {
-        _configuration.Setup(c => c.SetMeterValuesSampleIntervalConfiguration(ChargePointId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new Result<DtoMeterValueSampleIntervalChange>(null, "rejected every interval", null));
+        //The interval is re-tested on every connect, e.g. after a firmware update allows five seconds.
+        await AddStoredStation(15);
 
         await _service.AddChargingStationIfNotExisting(ChargePointId, CancellationToken.None);
 
-        Assert.Null(await StoredStation());
-        _configuration.Verify(c => c.SetMeterValuesClockAligedDataConfiguration(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        Assert.Equal(5, (await StoredStation())!.MeterValueSampleIntervalSeconds);
     }
 
     [Fact]
-    public async Task AnyOtherRejectedKeyStillBlocksTheStation()
+    public async Task AStationWithANotAcceptedKeyIsNotAdded()
     {
-        IntervalAccepted(15, ConfigurationStatus.Accepted);
-        _configuration.Setup(c => c.SetMeterValuesClockAlignedIntervalConfiguration(ChargePointId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Answer(ConfigurationStatus.Rejected));
+        NotAccepted();
 
         await _service.AddChargingStationIfNotExisting(ChargePointId, CancellationToken.None);
 
         Assert.Null(await StoredStation());
+        _configuration.Verify(c => c.NumberOfConnectors(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        _configuration.Verify(c => c.RebootCharger(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
-    public async Task ARejectedSampledDataKeyStillBlocksTheStation()
+    public async Task AStoredIntervalIsKeptWhenAKeyIsNotAccepted()
     {
-        _configuration.Setup(c => c.SetMeterValuesSampledDataConfiguration(ChargePointId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Answer(ConfigurationStatus.Rejected));
+        await AddStoredStation(15);
+        NotAccepted();
 
         await _service.AddChargingStationIfNotExisting(ChargePointId, CancellationToken.None);
 
-        Assert.Null(await StoredStation());
-        _configuration.Verify(c => c.SetMeterValuesSampleIntervalConfiguration(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        Assert.Equal(15, (await StoredStation())!.MeterValueSampleIntervalSeconds);
     }
 
     [Fact]
-    public async Task TheAcceptedIntervalIsStoredBeforeTheChargePointReboots()
+    public async Task TheStationIsStoredBeforeTheChargePointReboots()
     {
-        //A rebooting charge point answers nothing more. Without the stored interval the next connect would expect five
-        //seconds again, reconfigure and reboot again.
-        IntervalAccepted(10, ConfigurationStatus.RebootRequired);
+        //A rebooting charge point answers nothing more, so everything has to be stored by then.
+        Configured(10, true);
         int? storedIntervalAtReboot = null;
         _configuration.Setup(c => c.RebootCharger(ChargePointId, It.IsAny<CancellationToken>()))
             .Callback(() => storedIntervalAtReboot = Context.OcppChargingStations.AsNoTracking()
@@ -154,7 +147,7 @@ public class AddChargingStationMeterValueSampleIntervalTests : TestBase
     [Fact]
     public async Task AFailedRebootStillLeavesTheStationStored()
     {
-        IntervalAccepted(10, ConfigurationStatus.RebootRequired);
+        Configured(10, true);
         _configuration.Setup(c => c.RebootCharger(ChargePointId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new Result<object>(null, "no answer", null));
 
@@ -163,65 +156,38 @@ public class AddChargingStationMeterValueSampleIntervalTests : TestBase
         Assert.Equal(10, (await StoredStation())!.MeterValueSampleIntervalSeconds);
     }
 
-    [Fact]
-    public async Task ABlockedStationIsNotRebooted()
+    private async Task AddStation(int id, string chargepointId, int? interval, bool managed)
     {
-        _configuration.Setup(c => c.SetMeterValuesSampledDataConfiguration(ChargePointId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Answer(ConfigurationStatus.RebootRequired));
-        _configuration.Setup(c => c.SetMeterValuesClockAligedDataConfiguration(ChargePointId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Answer(ConfigurationStatus.Rejected));
-
-        await _service.AddChargingStationIfNotExisting(ChargePointId, CancellationToken.None);
-
-        Assert.Null(await StoredStation());
-        _configuration.Verify(c => c.RebootCharger(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        Context.OcppChargingStations.Add(new OcppChargingStation(chargepointId) { Id = id, MeterValueSampleIntervalSeconds = interval, });
+        Context.OcppChargingStationConnectors.Add(new OcppChargingStationConnector(chargepointId + " 1")
+        {
+            Id = id, OcppChargingStationId = id, ConnectorId = 1, ShouldBeManaged = managed,
+        });
+        await Context.SaveChangesAsync();
+        DetachAllEntities();
     }
 
     [Fact]
-    public async Task AStoredIntervalIsKeptWhenALaterKeyIsRejected()
+    public async Task TheSlowestManagedStationIsFound()
     {
-        Context.OcppChargingStations.Add(new OcppChargingStation(ChargePointId) { MeterValueSampleIntervalSeconds = 15, });
-        await Context.SaveChangesAsync();
-        DetachAllEntities();
-        IntervalAccepted(20, ConfigurationStatus.Accepted);
-        _configuration.Setup(c => c.SetMeterValuesClockAlignedIntervalConfiguration(ChargePointId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Answer(ConfigurationStatus.Rejected));
+        await AddStation(1, "FAST", 5, true);
+        await AddStation(2, "SLOW", 20, true);
+        await AddStation(3, "SLOWER", 15, true);
+        //Not controlled, so it does not slow anything down.
+        await AddStation(4, "UNMANAGED", 60, false);
+        await AddStation(5, "UNKNOWN", null, true);
 
-        await _service.AddChargingStationIfNotExisting(ChargePointId, CancellationToken.None);
+        var result = await _service.GetSlowestChargingStation();
 
-        Assert.Equal(15, (await StoredStation())!.MeterValueSampleIntervalSeconds);
+        Assert.Equal(new DtoSlowestChargingStation("SLOW", 20), result);
     }
 
     [Fact]
-    public async Task AReconnectExpectsTheStoredInterval()
+    public async Task StationsWithTheDefaultIntervalDoNotCount()
     {
-        Context.OcppChargingStations.Add(new OcppChargingStation(ChargePointId) { MeterValueSampleIntervalSeconds = 15, });
-        await Context.SaveChangesAsync();
-        DetachAllEntities();
-        _configuration.Setup(c => c.IsReconfigurationRequired(ChargePointId, 15, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new Result<bool?>(false, null, null));
+        await AddStation(1, "FAST", 5, true);
+        await AddStation(2, "UNKNOWN", null, true);
 
-        await _service.AddChargingStationIfNotExisting(ChargePointId, CancellationToken.None);
-
-        _configuration.Verify(c => c.SetMeterValuesSampleIntervalConfiguration(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
-        var station = await StoredStation();
-        Assert.Equal(15, station!.MeterValueSampleIntervalSeconds);
-        Assert.Single(station.Connectors);
-    }
-
-    [Fact]
-    public async Task AStationFromBeforeTheIntervalWasStoredExpectsFiveSeconds()
-    {
-        Context.OcppChargingStations.Add(new OcppChargingStation(ChargePointId));
-        await Context.SaveChangesAsync();
-        DetachAllEntities();
-        _configuration.Setup(c => c.IsReconfigurationRequired(ChargePointId, 5, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new Result<bool?>(false, null, null));
-
-        await _service.AddChargingStationIfNotExisting(ChargePointId, CancellationToken.None);
-
-        _configuration.Verify(c => c.IsReconfigurationRequired(ChargePointId, 5, It.IsAny<CancellationToken>()), Times.Once);
-        _configuration.Verify(c => c.SetMeterValuesSampleIntervalConfiguration(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
-        Assert.Null((await StoredStation())!.MeterValueSampleIntervalSeconds);
+        Assert.Null(await _service.GetSlowestChargingStation());
     }
 }

@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using TeslaSolarCharger.Shared.Attributes;
+using TeslaSolarCharger.Shared.Helper;
 
 namespace TeslaSolarCharger.Shared.Dtos.BaseConfiguration;
 
@@ -148,6 +149,10 @@ public class BaseConfigurationBase
     [Range(1, int.MaxValue)]
     [Postfix("s")]
     public int? BleDataRefreshIntervalSeconds { get; set; }
+    //Nullable on purpose, see BleDataRefreshIntervalSeconds (default ConfigurationDefaults.OcppMaxMeterValueIntervalSeconds).
+    [Range(OcppMeterValueIntervalHelper.MinMaxMeterValueIntervalSeconds, OcppMeterValueIntervalHelper.MaxMaxMeterValueIntervalSeconds)]
+    [Postfix("s")]
+    public int? OcppMaxMeterValueIntervalSeconds { get; set; }
     //Nullable on purpose, see BleDataRefreshIntervalSeconds. 0 disables the BLE sleep window.
     [Range(0, int.MaxValue)]
     [Postfix("min")]

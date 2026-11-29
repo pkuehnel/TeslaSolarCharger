@@ -15,6 +15,7 @@ using TeslaSolarCharger.Shared.Dtos.Contracts;
 using TeslaSolarCharger.Shared.Dtos.Home;
 using TeslaSolarCharger.Shared.Dtos.Settings;
 using TeslaSolarCharger.Shared.Enums;
+using TeslaSolarCharger.Shared.Helper;
 using TeslaSolarCharger.Shared.Localization;
 using TeslaSolarCharger.Shared.Resources.Contracts;
 using TeslaSolarCharger.Shared.SignalRClients;
@@ -23,9 +24,6 @@ namespace TeslaSolarCharger.Server.Services;
 
 public class ChargingServiceV2 : IChargingServiceV2
 {
-    /// <summary>How many meter value sample intervals a power change has to wait at least, see <see cref="GetSkipPowerChangesInterval"/>.</summary>
-    internal const double MeterValueSampleIntervalToSkipPowerChangesFactor = 3.5;
-
     private readonly ILogger<ChargingServiceV2> _logger;
     private readonly IConfigurationWrapper _configurationWrapper;
     private readonly ILoadPointManagementService _loadPointManagementService;
@@ -45,6 +43,7 @@ public class ChargingServiceV2 : IChargingServiceV2
     private readonly IConstants _constants;
     private readonly IHomeBatteryScheduleService _homeBatteryScheduleService;
     private readonly IPilotCurrentProbeService _pilotCurrentProbeService;
+    private readonly IOcppChargingStationConfigurationService _ocppChargingStationConfigurationService;
 
     public ChargingServiceV2(ILogger<ChargingServiceV2> logger,
         IConfigurationWrapper configurationWrapper,
@@ -64,8 +63,10 @@ public class ChargingServiceV2 : IChargingServiceV2
         IConstants constants,
         IHomeBatteryScheduleService homeBatteryScheduleService,
         ICarChargeRestartHysteresis carChargeRestartHysteresis,
-        IPilotCurrentProbeService pilotCurrentProbeService)
+        IPilotCurrentProbeService pilotCurrentProbeService,
+        IOcppChargingStationConfigurationService ocppChargingStationConfigurationService)
     {
+        _ocppChargingStationConfigurationService = ocppChargingStationConfigurationService;
         _carChargeRestartHysteresis = carChargeRestartHysteresis;
         _logger = logger;
         _configurationWrapper = configurationWrapper;
@@ -117,7 +118,8 @@ public class ChargingServiceV2 : IChargingServiceV2
         var loadPointsToManage = await _loadPointManagementService.GetLoadPointsToManage().ConfigureAwait(false);
         var chargingLoadPoints = await _loadPointManagementService.GetLoadPointsWithChargingDetails().ConfigureAwait(false);
         var powerToControl = _powerToControlCalculationService.CalculatePowerToControl(chargingLoadPoints);
-        if (ShouldSkipPowerUpdatesDueToTooRecentAmpChangesOrPlugin(chargingLoadPoints, currentDate))
+        var skipValueChanges = await GetSkipPowerChangesInterval().ConfigureAwait(false);
+        if (ShouldSkipPowerUpdatesDueToTooRecentAmpChangesOrPlugin(chargingLoadPoints, currentDate, skipValueChanges))
         {
             return;
         }
@@ -368,18 +370,12 @@ public class ChargingServiceV2 : IChargingServiceV2
 
 
     internal bool ShouldSkipPowerUpdatesDueToTooRecentAmpChangesOrPlugin(List<DtoLoadPointWithCurrentChargingValues> chargingLoadPoints,
-        DateTimeOffset currentDate)
+        DateTimeOffset currentDate, TimeSpan skipValueChanges)
     {
-        var configuredSkipValueChanges = _configurationWrapper.SkipPowerChangesOnLastAdjustmentNewerThan();
+        var earliestAmpChange = currentDate - skipValueChanges;
+        var earliestPlugin = currentDate - (2 * skipValueChanges);
         foreach (var chargingLoadPoint in chargingLoadPoints)
         {
-            var meterValueSampleInterval = chargingLoadPoint.ChargingConnectorId != default
-                                           && _settings.OcppConnectorStates.TryGetValue(chargingLoadPoint.ChargingConnectorId.Value, out var ocppState)
-                ? ocppState.MeterValueSampleIntervalSeconds
-                : null;
-            var skipValueChanges = GetSkipPowerChangesInterval(configuredSkipValueChanges, meterValueSampleInterval);
-            var earliestAmpChange = currentDate - skipValueChanges;
-            var earliestPlugin = currentDate - (2 * skipValueChanges);
             if (_powerToControlCalculationService.HasTooLateChanges(chargingLoadPoint, earliestAmpChange, earliestPlugin))
             {
                 return true;
@@ -390,19 +386,21 @@ public class ChargingServiceV2 : IChargingServiceV2
     }
 
     /// <summary>
-    /// A charging station that only sends meter values every n seconds shows the effect of a power change that much
-    /// later, so the next change has to wait at least 3.5 times that interval. Stations using the default interval of
-    /// five seconds keep the configured interval as before.
+    /// The configured minimum time between power changes, raised to 3.5 times the meter value interval of the slowest
+    /// managed OCPP charging station: its measured power lags behind by up to that interval.
     /// </summary>
-    internal static TimeSpan GetSkipPowerChangesInterval(TimeSpan configuredSkipPowerChanges, int? meterValueSampleIntervalSeconds)
+    internal async Task<TimeSpan> GetSkipPowerChangesInterval()
     {
-        if (meterValueSampleIntervalSeconds is not > OcppChargePointConfigurationService.MeterValueSampleIntervalDefaultSeconds)
+        var configured = _configurationWrapper.SkipPowerChangesOnLastAdjustmentNewerThan();
+        var slowestChargingStation = await _ocppChargingStationConfigurationService.GetSlowestChargingStation().ConfigureAwait(false);
+        var effectiveSeconds = OcppMeterValueIntervalHelper.EffectiveSkipPowerChangesSeconds((int)configured.TotalSeconds,
+            slowestChargingStation?.MeterValueSampleIntervalSeconds);
+        if (effectiveSeconds > configured.TotalSeconds)
         {
-            return configuredSkipPowerChanges;
+            _logger.LogDebug("Charging station {chargepointId} only sends meter values every {interval} seconds, so power changes wait at least {effective} seconds instead of the configured {configured} seconds.",
+                slowestChargingStation!.ChargepointId, slowestChargingStation.MeterValueSampleIntervalSeconds, effectiveSeconds, configured.TotalSeconds);
         }
-
-        var minimumSkipPowerChanges = TimeSpan.FromSeconds(MeterValueSampleIntervalToSkipPowerChangesFactor * meterValueSampleIntervalSeconds.Value);
-        return minimumSkipPowerChanges > configuredSkipPowerChanges ? minimumSkipPowerChanges : configuredSkipPowerChanges;
+        return TimeSpan.FromSeconds(effectiveSeconds);
     }
 
     internal async Task AddNoOcppConnectionReason(CancellationToken cancellationToken)
