@@ -23,6 +23,9 @@ namespace TeslaSolarCharger.Server.Services;
 
 public class ChargingServiceV2 : IChargingServiceV2
 {
+    /// <summary>How many meter value sample intervals a power change has to wait at least, see <see cref="GetSkipPowerChangesInterval"/>.</summary>
+    internal const double MeterValueSampleIntervalToSkipPowerChangesFactor = 3.5;
+
     private readonly ILogger<ChargingServiceV2> _logger;
     private readonly IConfigurationWrapper _configurationWrapper;
     private readonly ILoadPointManagementService _loadPointManagementService;
@@ -367,11 +370,16 @@ public class ChargingServiceV2 : IChargingServiceV2
     internal bool ShouldSkipPowerUpdatesDueToTooRecentAmpChangesOrPlugin(List<DtoLoadPointWithCurrentChargingValues> chargingLoadPoints,
         DateTimeOffset currentDate)
     {
-        var skipValueChanges = _configurationWrapper.SkipPowerChangesOnLastAdjustmentNewerThan();
-        var earliestAmpChange = currentDate - skipValueChanges;
-        var earliestPlugin = currentDate - (2 * skipValueChanges);
+        var configuredSkipValueChanges = _configurationWrapper.SkipPowerChangesOnLastAdjustmentNewerThan();
         foreach (var chargingLoadPoint in chargingLoadPoints)
         {
+            var meterValueSampleInterval = chargingLoadPoint.ChargingConnectorId != default
+                                           && _settings.OcppConnectorStates.TryGetValue(chargingLoadPoint.ChargingConnectorId.Value, out var ocppState)
+                ? ocppState.MeterValueSampleIntervalSeconds
+                : null;
+            var skipValueChanges = GetSkipPowerChangesInterval(configuredSkipValueChanges, meterValueSampleInterval);
+            var earliestAmpChange = currentDate - skipValueChanges;
+            var earliestPlugin = currentDate - (2 * skipValueChanges);
             if (_powerToControlCalculationService.HasTooLateChanges(chargingLoadPoint, earliestAmpChange, earliestPlugin))
             {
                 return true;
@@ -379,6 +387,22 @@ public class ChargingServiceV2 : IChargingServiceV2
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// A charging station that only sends meter values every n seconds shows the effect of a power change that much
+    /// later, so the next change has to wait at least 3.5 times that interval. Stations using the default interval of
+    /// five seconds keep the configured interval as before.
+    /// </summary>
+    internal static TimeSpan GetSkipPowerChangesInterval(TimeSpan configuredSkipPowerChanges, int? meterValueSampleIntervalSeconds)
+    {
+        if (meterValueSampleIntervalSeconds is not > OcppChargePointConfigurationService.MeterValueSampleIntervalDefaultSeconds)
+        {
+            return configuredSkipPowerChanges;
+        }
+
+        var minimumSkipPowerChanges = TimeSpan.FromSeconds(MeterValueSampleIntervalToSkipPowerChangesFactor * meterValueSampleIntervalSeconds.Value);
+        return minimumSkipPowerChanges > configuredSkipPowerChanges ? minimumSkipPowerChanges : configuredSkipPowerChanges;
     }
 
     internal async Task AddNoOcppConnectionReason(CancellationToken cancellationToken)

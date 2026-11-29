@@ -10,6 +10,11 @@ public class OcppChargingStation
     public int Id { get; set; }
     public string ChargepointId { get; set; }
     public bool? CanSwitchBetween1And3Phases { get; set; }
+    /// <summary>
+    /// The MeterValueSampleInterval in seconds the charge point accepted. Null if it was never negotiated, which is
+    /// treated as the default of five seconds.
+    /// </summary>
+    public int? MeterValueSampleIntervalSeconds { get; set; }
 
     public List<OcppChargingStationConnector> Connectors { get; set; } = new();
 }

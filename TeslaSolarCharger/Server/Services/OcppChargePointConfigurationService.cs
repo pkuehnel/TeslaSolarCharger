@@ -14,7 +14,15 @@ public class OcppChargePointConfigurationService(ILogger<OcppChargePointConfigur
     private const string NumberOfConnectorsKey = "NumberOfConnectors";
     private const string ConnectorSwitch3To1PhaseSupportedKey = "ConnectorSwitch3to1PhaseSupported";
 
-    private const int MeterValuesSampleIntervalDefaultValue = 5;
+    /// <summary>The MeterValueSampleInterval TSC asks for first; every charge point that accepts it keeps working as before.</summary>
+    public const int MeterValueSampleIntervalDefaultSeconds = 5;
+    /// <summary>Step by which the interval is raised each time a charge point rejects it.</summary>
+    internal const int MeterValueSampleIntervalStepSeconds = 5;
+    /// <summary>
+    /// Longest interval that is still offered. TSC sets ClockAlignedDataInterval to 60 seconds, so sampled values
+    /// arriving less often than that add nothing, and 3.5 x 60 s between power changes is already a slow control loop.
+    /// </summary>
+    internal const int MeterValueSampleIntervalMaxSeconds = 60;
     private const int ClockAlignedDataIntervalDefaultValue = 60;
     private readonly HashSet<string> _meterValuesDataDefaultValue = ["Power.Active.Import","Current.Import","Voltage"];
 
@@ -128,51 +136,40 @@ public class OcppChargePointConfigurationService(ILogger<OcppChargePointConfigur
         return new(null, $"Could not parse number of connectors: {configValue.Data}", null);
     }
 
-    public async Task<Result<bool?>> IsReconfigurationRequired(string chargepointId, CancellationToken cancellationToken)
+    public async Task<Result<bool?>> IsReconfigurationRequired(string chargepointId, int expectedMeterValueSampleIntervalSeconds,
+        CancellationToken cancellationToken)
     {
-        logger.LogTrace("{method}({chargepointId})", nameof(IsReconfigurationRequired), chargepointId);
+        logger.LogTrace("{method}({chargepointId}, {expectedMeterValueSampleIntervalSeconds})", nameof(IsReconfigurationRequired), chargepointId, expectedMeterValueSampleIntervalSeconds);
 
-        var meterValueSampleInterval = await GetConfigurationValue(chargepointId, MeterValueSampleIntervalKey, cancellationToken);
-        if (meterValueSampleInterval.HasError)
+        //Every key is read and logged, also after the first mismatch, so a single log shows what the charge point
+        //reports for each of them. Every key is requested on its own as some charge points (e.g. Easee) only answer one
+        //key per GetConfiguration.
+        var expectedMeterValuesData = string.Join(",", _meterValuesDataDefaultValue);
+        var checks = new (string Key, string Expected, Func<string?, bool> IsExpected)[]
         {
-            return new(null, meterValueSampleInterval.ErrorMessage, null);
-        }
-        if (meterValueSampleInterval.Data != MeterValuesSampleIntervalDefaultValue.ToString())
+            (MeterValueSampleIntervalKey, expectedMeterValueSampleIntervalSeconds.ToString(),
+                value => int.TryParse(value, out var interval) && interval == expectedMeterValueSampleIntervalSeconds),
+            (ClockAlignedDataIntervalKey, ClockAlignedDataIntervalDefaultValue.ToString(),
+                value => value == ClockAlignedDataIntervalDefaultValue.ToString()),
+            (MeterValuesSampledDataKey, expectedMeterValuesData, IsMeterValuesSetToDefault),
+            (MeterValuesClockAlignedDataKey, expectedMeterValuesData, IsMeterValuesSetToDefault),
+        };
+        var reconfigurationRequired = false;
+        foreach (var check in checks)
         {
-            return new(true, null, null);
-        }
+            var configurationValue = await GetConfigurationValue(chargepointId, check.Key, cancellationToken);
+            if (configurationValue.HasError)
+            {
+                return new(null, configurationValue.ErrorMessage, null);
+            }
 
-        var meterValueClockAlignedInterval = await GetConfigurationValue(chargepointId, ClockAlignedDataIntervalKey, cancellationToken);
-        if (meterValueClockAlignedInterval.HasError)
-        {
-            return new(null, meterValueClockAlignedInterval.ErrorMessage, null);
-        }
-        if (meterValueClockAlignedInterval.Data != ClockAlignedDataIntervalDefaultValue.ToString())
-        {
-            return new(true, null, null);
-        }
-
-        var meterValuesSampledData = await GetConfigurationValue(chargepointId, MeterValuesSampledDataKey, cancellationToken);
-        if (meterValuesSampledData.HasError)
-        {
-            return new(null, meterValuesSampledData.ErrorMessage, null);
-        }
-        if (!IsMeterValuesSetToDefault(meterValuesSampledData.Data))
-        {
-            return new(true, null, null);
+            var isExpected = check.IsExpected(configurationValue.Data);
+            logger.LogInformation("Charge point {chargePointId} reports {key} = {value} (expected {expected}): {result}",
+                chargepointId, check.Key, configurationValue.Data, check.Expected, isExpected ? "ok" : "needs to be changed");
+            reconfigurationRequired |= !isExpected;
         }
 
-        var meterValuesClockAlignedData = await GetConfigurationValue(chargepointId, MeterValuesClockAlignedDataKey, cancellationToken);
-        if (meterValuesClockAlignedData.HasError)
-        {
-            return new(null, meterValuesClockAlignedData.ErrorMessage, null);
-        }
-        if (!IsMeterValuesSetToDefault(meterValuesClockAlignedData.Data))
-        {
-            return new(true, null, null);
-        }
-
-        return new(false, null, null);
+        return new(reconfigurationRequired, null, null);
     }
 
     public async Task<Result<GetConfigurationResponse>> GetOcppConfigurations(string chargepointId, string configurationKey, CancellationToken cancellationToken)
@@ -205,12 +202,36 @@ public class OcppChargePointConfigurationService(ILogger<OcppChargePointConfigur
         return response;
     }
 
-    public async Task<Result<ChangeConfigurationResponse>> SetMeterValuesSampleIntervalConfiguration(string chargePointId,
+    /// <summary>
+    /// Sets MeterValueSampleInterval to the default and, each time the charge point answers Rejected, retries with an
+    /// interval five seconds longer, up to <see cref="MeterValueSampleIntervalMaxSeconds"/>. Some charge points (e.g.
+    /// Easee) reject five seconds. Any other answer than Rejected ends the attempts, as a longer interval will not
+    /// change it.
+    /// </summary>
+    /// <returns>The interval the charge point accepted together with its answer, or an error if none was accepted.</returns>
+    public async Task<Result<DtoMeterValueSampleIntervalChange>> SetMeterValuesSampleIntervalConfiguration(string chargePointId,
         CancellationToken cancellationToken)
     {
         logger.LogTrace("{method}({charegPointId})", nameof(SetMeterValuesSampleIntervalConfiguration), chargePointId);
-        var response = await SetOcppConfiguration(chargePointId, MeterValueSampleIntervalKey, MeterValuesSampleIntervalDefaultValue.ToString(), cancellationToken);
-        return response;
+        for (var interval = MeterValueSampleIntervalDefaultSeconds;
+             interval <= MeterValueSampleIntervalMaxSeconds;
+             interval += MeterValueSampleIntervalStepSeconds)
+        {
+            var response = await SetOcppConfiguration(chargePointId, MeterValueSampleIntervalKey, interval.ToString(), cancellationToken);
+            if (!response.HasError)
+            {
+                //Can not be null if HasError is false
+                return new(new(interval, response.Data!.Status), null, null);
+            }
+
+            //Data is null if the charge point could not be reached or did not answer properly.
+            if (response.Data?.Status != ConfigurationStatus.Rejected)
+            {
+                return new(null, response.ErrorMessage, null);
+            }
+        }
+
+        return new(null, $"The charge point rejected every meter value sample interval from {MeterValueSampleIntervalDefaultSeconds} to {MeterValueSampleIntervalMaxSeconds} seconds", null);
     }
 
     public async Task<Result<ChangeConfigurationResponse>> SetMeterValuesClockAligedDataConfiguration(string chargePointId,
@@ -266,6 +287,7 @@ public class OcppChargePointConfigurationService(ILogger<OcppChargePointConfigur
                 "ChangeConfiguration",
                 changeConfigurationRequest,
                 cancellationToken);
+            logger.LogInformation("Charge point {chargePointId} answered {status} to setting {key} = {value}", chargepointId, ocppResponse.Status, key, value);
             if (ocppResponse.Status == ConfigurationStatus.Accepted || ocppResponse.Status == ConfigurationStatus.RebootRequired)
             {
                 return new Result<ChangeConfigurationResponse>(ocppResponse, null, null);

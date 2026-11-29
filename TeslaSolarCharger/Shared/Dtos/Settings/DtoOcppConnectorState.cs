@@ -15,6 +15,11 @@ public class DtoOcppConnectorState
     public DtoTimeStampedValue<bool?> ShouldStopCharging { get; set; } = new(DateTimeOffset.MinValue, null);
     public DtoTimeStampedValue<bool?> CanHandlePowerOnThreePhase { get; set; } = new(DateTimeOffset.MinValue, null);
     public DtoTimeStampedValue<bool?> CanHandlePowerOnOnePhase { get; set; } = new(DateTimeOffset.MinValue, null);
+    /// <summary>
+    /// The MeterValueSampleInterval in seconds the charging station accepted, null if it was never negotiated (default
+    /// of five seconds). A longer interval means measured values lag behind, so power changes have to wait longer.
+    /// </summary>
+    public int? MeterValueSampleIntervalSeconds { get; init; }
 
     /// <summary>
     /// The phases to send to a charging connector so it does not switch phases while charging: phases may only change
