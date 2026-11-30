@@ -24,7 +24,8 @@ public class ErrorDetectionService(ILogger<ErrorDetectionService> logger,
     IFleetTelemetryWebSocketService fleetTelemetryWebSocketService,
     IBackendApiService backendApiService,
     IFleetApiRateLimitService fleetApiRateLimitService,
-    IGenericValueService genericValueService) : IErrorDetectionService
+    IGenericValueService genericValueService,
+    IPowerToControlCalculationService powerToControlCalculationService) : IErrorDetectionService
 {
     public async Task DetectErrors()
     {
@@ -50,7 +51,7 @@ public class ErrorDetectionService(ILogger<ErrorDetectionService> logger,
 
         var pvValueUpdateAge = dateTimeProvider.DateTimeOffSetUtcNow() - settings.LastPvValueUpdate;
         await AddOrRemoveErrors(activeErrors, issueKeys.SolarValuesNotAvailable, "Solar values are not available",
-            $"Solar values are {pvValueUpdateAge} old. It looks like there is something wrong when trying to get the solar values.", AreSolarValuesTooOld(pvValueUpdateAge)).ConfigureAwait(false);
+            $"Solar values are {pvValueUpdateAge} old. It looks like there is something wrong when trying to get the solar values.", powerToControlCalculationService.AreSolarValuesTooOld(pvValueUpdateAge)).ConfigureAwait(false);
         await DetectSolarDevicesWithoutValues(activeErrors).ConfigureAwait(false);
 
         var backendTokenState = await tokenHelper.GetBackendTokenState(true);
@@ -156,18 +157,6 @@ public class ErrorDetectionService(ILogger<ErrorDetectionService> logger,
                 await errorHandlingService.HandleErrorResolved(issueKeys.FleetApiNonSuccessResult + constants.ChargeStopRequestUrl, car.Vin);
             }
         }
-    }
-
-    /// <summary>
-    /// The solar values are too old when they were not updated for three runs while at least one device is configured.
-    /// Every configured device (REST, Modbus, MQTT and templates) is in the value registry, the fake device is not configured.
-    /// </summary>
-    internal bool AreSolarValuesTooOld(TimeSpan pvValueUpdateAge)
-    {
-        return pvValueUpdateAge > configurationWrapper.PvValueJobUpdateIntervall() * 3
-               && genericValueService
-                   .GetAllByPredicate(v => v.SourceValueKey.ConfigurationType != ConfigurationType.FakeSolarValue)
-                   .Count > 0;
     }
 
     /// <summary>
