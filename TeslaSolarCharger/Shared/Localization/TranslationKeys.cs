@@ -758,6 +758,7 @@ public static class TranslationKeys
     public static string RestPvValueAddNewHeaderButton => nameof(RestPvValueAddNewHeaderButton);
 
     public static string NotChargingReasonOcppConnectionNotEstablished => nameof(NotChargingReasonOcppConnectionNotEstablished);
+    public static string NotChargingReasonOcppConfigurationNotAccepted => nameof(NotChargingReasonOcppConfigurationNotAccepted);
     public static string NotChargingReasonCarNotAtHome => nameof(NotChargingReasonCarNotAtHome);
     public static string NotChargingReasonCarNotPluggedIn => nameof(NotChargingReasonCarNotPluggedIn);
     public static string NotChargingReasonConnectorNotPluggedIn => nameof(NotChargingReasonConnectorNotPluggedIn);

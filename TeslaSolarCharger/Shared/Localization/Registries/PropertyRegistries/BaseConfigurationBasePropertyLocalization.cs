@@ -33,10 +33,10 @@ public class BaseConfigurationBasePropertyLocalization : PropertyLocalizationReg
         Register(x => x.OcppMaxMeterValueIntervalSeconds,
             new PropertyLocalizationTranslation(LanguageCodes.English,
                 "Max. OCPP meter value interval",
-                "OCPP charging stations are asked to send meter values every 5 seconds. If a charging station rejects that, the interval is raised in 5 second steps up to this value. This is also the interval of the clock aligned meter values. If a charging station needs a longer interval than 5 seconds, power changes wait at least 3.5 times that interval. Changes take effect when the charging stations reconnect. Leave empty for the default (60 s)."),
+                "OCPP charging stations are asked to send meter values every 5 seconds. If a charging station rejects that, the interval is raised in 5 second steps up to this value. This is also the interval of the clock aligned meter values. Power changes wait at least 3 times the interval of the slowest charging station (at least 15 s with managed OCPP charging stations). Changes take effect when the charging stations reconnect. Leave empty for the default (60 s)."),
             new PropertyLocalizationTranslation(LanguageCodes.German,
                 "Max. OCPP-Messwertintervall",
-                "OCPP-Ladestationen werden gebeten, alle 5 Sekunden Messwerte zu senden. Lehnt eine Ladestation das ab, wird das Intervall in 5-Sekunden-Schritten bis zu diesem Wert erhöht. Dies ist auch das Intervall der uhrzeitbasierten Messwerte. Braucht eine Ladestation ein längeres Intervall als 5 Sekunden, warten Leistungsänderungen mindestens das 3,5-Fache dieses Intervalls. Änderungen wirken, sobald sich die Ladestationen neu verbinden. Leer lassen für den Standardwert (60 s)."));
+                "OCPP-Ladestationen werden gebeten, alle 5 Sekunden Messwerte zu senden. Lehnt eine Ladestation das ab, wird das Intervall in 5-Sekunden-Schritten bis zu diesem Wert erhöht. Dies ist auch das Intervall der uhrzeitbasierten Messwerte. Leistungsänderungen warten mindestens das 3-Fache des Intervalls der langsamsten Ladestation (mit gesteuerten OCPP-Ladestationen mindestens 15 s). Änderungen wirken, sobald sich die Ladestationen neu verbinden. Leer lassen für den Standardwert (60 s)."));
 
         Register(x => x.PvValueUpdateIntervalSeconds,
             new PropertyLocalizationTranslation(LanguageCodes.English,

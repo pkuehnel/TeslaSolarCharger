@@ -386,7 +386,7 @@ public class ChargingServiceV2 : IChargingServiceV2
     }
 
     /// <summary>
-    /// The configured minimum time between power changes, raised to 3.5 times the meter value interval of the slowest
+    /// The configured minimum time between power changes, raised to 3 times the meter value interval of the slowest
     /// managed OCPP charging station: its measured power lags behind by up to that interval.
     /// </summary>
     internal async Task<TimeSpan> GetSkipPowerChangesInterval()
@@ -397,7 +397,7 @@ public class ChargingServiceV2 : IChargingServiceV2
             slowestChargingStation?.MeterValueSampleIntervalSeconds);
         if (effectiveSeconds > configured.TotalSeconds)
         {
-            _logger.LogDebug("Charging station {chargepointId} only sends meter values every {interval} seconds, so power changes wait at least {effective} seconds instead of the configured {configured} seconds.",
+            _logger.LogDebug("Charging station {chargepointId} sends meter values every {interval} seconds, so power changes wait at least {effective} seconds instead of the configured {configured} seconds.",
                 slowestChargingStation!.ChargepointId, slowestChargingStation.MeterValueSampleIntervalSeconds, effectiveSeconds, configured.TotalSeconds);
         }
         return TimeSpan.FromSeconds(effectiveSeconds);
@@ -405,18 +405,23 @@ public class ChargingServiceV2 : IChargingServiceV2
 
     internal async Task AddNoOcppConnectionReason(CancellationToken cancellationToken)
     {
-        var chargingConnectorIdsToManage = await _context.OcppChargingStationConnectors
+        var chargingConnectorsToManage = await _context.OcppChargingStationConnectors
             .Where(c => c.ShouldBeManaged)
-            .Select(c => c.Id)
-            .ToHashSetAsync(cancellationToken).ConfigureAwait(false);
+            .Select(c => new { c.Id, c.OcppChargingStation.ChargepointId, })
+            .ToListAsync(cancellationToken).ConfigureAwait(false);
 
-        foreach (var connectorId in chargingConnectorIdsToManage)
+        foreach (var connector in chargingConnectorsToManage)
         {
-            if (!_settings.OcppConnectorStates.ContainsKey(connectorId))
+            if (_settings.OcppConnectorStates.ContainsKey(connector.Id))
             {
-                _notChargingWithExpectedPowerReasonHelper.AddLoadPointSpecificReason(null, connectorId,
-                    new NotChargingWithExpectedPowerReasonTemplate(TranslationKeys.NotChargingReasonOcppConnectionNotEstablished));
+                continue;
             }
+
+            var reason = _settings.OcppChargePointConfigurationErrors.TryGetValue(connector.ChargepointId, out var configurationError)
+                ? new NotChargingWithExpectedPowerReasonTemplate(TranslationKeys.NotChargingReasonOcppConfigurationNotAccepted,
+                    connector.ChargepointId, configurationError)
+                : new NotChargingWithExpectedPowerReasonTemplate(TranslationKeys.NotChargingReasonOcppConnectionNotEstablished);
+            _notChargingWithExpectedPowerReasonHelper.AddLoadPointSpecificReason(null, connector.Id, reason);
         }
     }
 

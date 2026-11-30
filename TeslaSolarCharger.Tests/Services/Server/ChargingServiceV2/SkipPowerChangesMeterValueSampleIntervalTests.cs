@@ -11,7 +11,7 @@ using Xunit;
 namespace TeslaSolarCharger.Tests.Services.Server.ChargingServiceV2;
 
 /// <summary>
-/// The global minimum time between power changes is raised to 3.5 times the meter value interval of the slowest managed
+/// The global minimum time between power changes is raised to 3 times the meter value interval of the slowest managed
 /// OCPP charging station, for all load points.
 /// </summary>
 public class SkipPowerChangesMeterValueSampleIntervalTests : TestBase
@@ -23,8 +23,10 @@ public class SkipPowerChangesMeterValueSampleIntervalTests : TestBase
 
     [Theory]
     [InlineData(25, null, 25)]
-    [InlineData(25, 10, 35)]
-    [InlineData(25, 60, 210)]
+    [InlineData(10, null, 10)]
+    [InlineData(10, 5, 15)]
+    [InlineData(25, 10, 30)]
+    [InlineData(25, 60, 180)]
     [InlineData(300, 60, 300)]
     public async Task TheConfiguredIntervalIsRaisedForTheSlowestStation(int configuredSeconds, int? slowestInterval, int expectedSeconds)
     {
@@ -45,7 +47,7 @@ public class SkipPowerChangesMeterValueSampleIntervalTests : TestBase
         var connector = new DtoLoadPointWithCurrentChargingValues { ChargingConnectorId = 1, };
         var powerCalculation = Mock.Mock<IPowerToControlCalculationService>();
         var service = Mock.Create<TeslaSolarCharger.Server.Services.ChargingServiceV2>();
-        var interval = TimeSpan.FromSeconds(210);
+        var interval = TimeSpan.FromSeconds(180);
 
         var result = service.ShouldSkipPowerUpdatesDueToTooRecentAmpChangesOrPlugin(
             new List<DtoLoadPointWithCurrentChargingValues> { car, connector, }, CurrentFakeDate, interval);

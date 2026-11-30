@@ -47,6 +47,8 @@ public class Settings : ISettings
     /// </summary>
     public ConcurrentDictionary<int, DtoOcppConnectorState> OcppConnectorStates { get; set; } = new();
 
+    public ConcurrentDictionary<string, string> OcppChargePointConfigurationErrors { get; set; } = new();
+
     public ConcurrentBag<NotChargingWithExpectedPowerReasonTemplate> GenericNotChargingWithExpectedPowerReasons { get; set; } = new();
     public ConcurrentDictionary<(int? carId, int? connectorId), List<NotChargingWithExpectedPowerReasonTemplate>> LoadPointSpecificNotChargingWithExpectedPowerReasons
     { get; set; } = new();
