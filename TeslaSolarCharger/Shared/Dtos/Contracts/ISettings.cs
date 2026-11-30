@@ -39,6 +39,12 @@ public interface ISettings
     /// </summary>
     ConcurrentDictionary<int, DtoOcppConnectorState> OcppConnectorStates { get; set; }
 
+    /// <summary>
+    /// Why the configuration of a charging station failed on its last connect, keyed by its ChargepointId. Such a
+    /// charging station is disconnected and not controlled until it accepts the configuration on a later connect.
+    /// </summary>
+    ConcurrentDictionary<string, string> OcppChargePointConfigurationErrors { get; set; }
+
     ConcurrentBag<DtoChargingSchedule> ChargingSchedules { get; set; }
     ConcurrentBag<NotChargingWithExpectedPowerReasonTemplate> GenericNotChargingWithExpectedPowerReasons { get; set; }
     ConcurrentDictionary<(int? carId, int? connectorId), List<NotChargingWithExpectedPowerReasonTemplate>> LoadPointSpecificNotChargingWithExpectedPowerReasons { get; set; }

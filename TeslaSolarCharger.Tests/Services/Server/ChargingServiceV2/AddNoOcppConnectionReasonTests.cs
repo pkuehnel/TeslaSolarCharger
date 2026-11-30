@@ -18,8 +18,13 @@ namespace TeslaSolarCharger.Tests.Services.Server.ChargingServiceV2;
 
 public class AddNoOcppConnectionReasonTests : TestBase
 {
+    private readonly ConcurrentDictionary<string, string> _configurationErrors = new();
+
     public AddNoOcppConnectionReasonTests(ITestOutputHelper outputHelper) : base(outputHelper)
     {
+        Mock.Mock<ISettings>().Setup(s => s.OcppChargePointConfigurationErrors).Returns(_configurationErrors);
+        Context.OcppChargingStations.Add(new OcppChargingStation("CP1") { Id = 1, });
+        Context.SaveChangesAsync().GetAwaiter().GetResult();
     }
 
     [Theory]
@@ -36,6 +41,7 @@ public class AddNoOcppConnectionReasonTests : TestBase
         var connector = new OcppChargingStationConnector("TestConnector")
         {
             Id = connectorId,
+            OcppChargingStationId = 1,
             ShouldBeManaged = shouldBeManaged
         };
         Context.OcppChargingStationConnectors.Add(connector);
@@ -82,13 +88,13 @@ public class AddNoOcppConnectionReasonTests : TestBase
     {
         // Arrange
         // Connector 1: Managed, Missing State -> Should Add Reason
-        var c1 = new OcppChargingStationConnector("C1") { Id = 1, ShouldBeManaged = true };
+        var c1 = new OcppChargingStationConnector("C1") { Id = 1, OcppChargingStationId = 1, ShouldBeManaged = true };
 
         // Connector 2: Managed, Has State -> Should NOT Add Reason
-        var c2 = new OcppChargingStationConnector("C2") { Id = 2, ShouldBeManaged = true };
+        var c2 = new OcppChargingStationConnector("C2") { Id = 2, OcppChargingStationId = 1, ShouldBeManaged = true };
 
         // Connector 3: Not Managed, Missing State -> Should NOT Add Reason
-        var c3 = new OcppChargingStationConnector("C3") { Id = 3, ShouldBeManaged = false };
+        var c3 = new OcppChargingStationConnector("C3") { Id = 3, OcppChargingStationId = 1, ShouldBeManaged = false };
 
         Context.OcppChargingStationConnectors.AddRange(c1, c2, c3);
         await Context.SaveChangesAsync();
@@ -118,5 +124,25 @@ public class AddNoOcppConnectionReasonTests : TestBase
 
         // Verify C3: Not Managed -> Not Called
         reasonHelperMock.Verify(h => h.AddLoadPointSpecificReason(null, 3, It.IsAny<NotChargingWithExpectedPowerReasonTemplate>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task AChargingStationThatRejectedItsConfigurationShowsWhy()
+    {
+        //A refused charging station is disconnected; "connection not established" would hide the actual cause.
+        Context.OcppChargingStationConnectors.Add(new OcppChargingStationConnector("C1") { Id = 1, OcppChargingStationId = 1, ShouldBeManaged = true, });
+        await Context.SaveChangesAsync();
+        _configurationErrors["CP1"] = "The charge point did not accept MeterValueSampleInterval";
+        Mock.Mock<ISettings>().Setup(s => s.OcppConnectorStates).Returns(new ConcurrentDictionary<int, DtoOcppConnectorState>());
+        var reasonHelperMock = Mock.Mock<INotChargingWithExpectedPowerReasonHelper>();
+        var service = Mock.Create<TeslaSolarCharger.Server.Services.ChargingServiceV2>();
+
+        await service.AddNoOcppConnectionReason(CancellationToken.None);
+
+        reasonHelperMock.Verify(h => h.AddLoadPointSpecificReason(null, 1,
+            It.Is<NotChargingWithExpectedPowerReasonTemplate>(r => r.LocalizationKey == TranslationKeys.NotChargingReasonOcppConfigurationNotAccepted
+                                                                  && (string?)r.FormatArguments![0] == "CP1"
+                                                                  && (string?)r.FormatArguments[1] == "The charge point did not accept MeterValueSampleInterval")),
+            Times.Once);
     }
 }

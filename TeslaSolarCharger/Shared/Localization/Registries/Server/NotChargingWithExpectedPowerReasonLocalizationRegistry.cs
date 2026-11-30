@@ -10,6 +10,10 @@ public class NotChargingWithExpectedPowerReasonLocalizationRegistry : TextLocali
             new TextLocalizationTranslation(LanguageCodes.English, "OCPP connection not established. After a Solar4Car or charger reboot it can take up to 5 minutes until the charger is connected again."),
             new TextLocalizationTranslation(LanguageCodes.German, "OCPP-Verbindung nicht hergestellt. Nach einem Neustart von Solar4Car oder der Ladestation kann es bis zu 5 Minuten dauern, bis die Ladestation wieder verbunden ist."));
 
+        Register(TranslationKeys.NotChargingReasonOcppConfigurationNotAccepted,
+            new TextLocalizationTranslation(LanguageCodes.English, "Charging station {0} did not accept the required OCPP configuration ({1}), so it is disconnected and not controlled. It is checked again whenever it reconnects; the logs show the value of every configuration key."),
+            new TextLocalizationTranslation(LanguageCodes.German, "Ladestation {0} hat die benötigte OCPP-Konfiguration nicht akzeptiert ({1}), deshalb wird sie getrennt und nicht gesteuert. Bei jeder neuen Verbindung wird erneut geprüft; die Logs zeigen den Wert jedes Konfigurationsschlüssels."));
+
         Register(TranslationKeys.NotChargingReasonCarNotAtHome,
             new TextLocalizationTranslation(LanguageCodes.English, "Car is not at home"),
             new TextLocalizationTranslation(LanguageCodes.German, "Fahrzeug befindet sich nicht zu Hause"));

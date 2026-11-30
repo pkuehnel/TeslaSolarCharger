@@ -93,7 +93,7 @@ public class BaseConfigurationValidator : AbstractValidator<DtoBaseConfiguration
 
         RuleFor(x => x.SkipPowerChangesOnLastAdjustmentNewerThanSeconds)
             .Must((model, value) => value >= (MinimumSkipPowerChangesSeconds(model) ?? 0))
-            .WithMessage(model => $"Charging station {model.SlowestChargingStation?.ChargepointId} only accepts meter values every {model.SlowestChargingStation?.MeterValueSampleIntervalSeconds} s, therefore the whole control interval must be at least {MinimumSkipPowerChangesSeconds(model)} s. If that charging station is no longer used, delete it; after a firmware update it is re-checked when it reconnects.");
+            .WithMessage(model => $"Charging station {model.SlowestChargingStation?.ChargepointId} sends meter values every {model.SlowestChargingStation?.MeterValueSampleIntervalSeconds} s, therefore the whole control interval must be at least {OcppMeterValueIntervalHelper.SkipPowerChangesFactor} x {model.SlowestChargingStation?.MeterValueSampleIntervalSeconds} s = {MinimumSkipPowerChangesSeconds(model)} s. If that charging station is no longer used, delete it; a longer interval is re-checked whenever it reconnects.");
 
         RuleFor(x => x.OcppMaxMeterValueIntervalSeconds)
             .InclusiveBetween(OcppMeterValueIntervalHelper.MinMaxMeterValueIntervalSeconds, OcppMeterValueIntervalHelper.MaxMaxMeterValueIntervalSeconds)

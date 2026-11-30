@@ -49,6 +49,9 @@ public sealed class OcppWebSocketConnectionHandlingService(
 
     private readonly ConcurrentDictionary<string, DtoOcppWebSocket> _connections = new();
 
+    /// <summary>How long a new connection waits before it is configured, so the charge point is surely listening.</summary>
+    internal TimeSpan ListenDelay { get; set; } = TimeSpan.FromSeconds(5);
+
     /// <summary>
     /// Trailing commas are tolerated deliberately. A charge point in the field replays a truncated MeterValues out of
     /// its offline queue whose sampled value array ends with one, and refusing the whole frame over that cost the
@@ -92,13 +95,33 @@ public sealed class OcppWebSocketConnectionHandlingService(
             // Wait until the loop is ready (i.e., it reached the ReceiveAsync await)
             await receiveLoopReady.Task;
             //Wait five seconds, to WebSocket definatley listens to messages
-            await Task.Delay(5000, cancellationToken);
+            await Task.Delay(ListenDelay, cancellationToken);
 
 
             using var scope = serviceProvider.CreateScope();
             var chargingStationConfigurationService = scope.ServiceProvider
                 .GetRequiredService<IOcppChargingStationConfigurationService>();
-            await chargingStationConfigurationService.AddChargingStationIfNotExisting(chargePointId, cancellationToken);
+            var configurationError = await chargingStationConfigurationService.AddChargingStationIfNotExisting(chargePointId, cancellationToken);
+            //The charge point reconnected (or dropped) while it was configured. Its requests went to whichever connection
+            //was current, so the outcome says nothing about this connection: the current one decides on its own.
+            if (cancellationToken.IsCancellationRequested
+                || !_connections.TryGetValue(chargePointId, out var currentConnection)
+                || !ReferenceEquals(currentConnection, dto))
+            {
+                logger.LogInformation("Connection of {chargePointId} was replaced or closed while it was configured", chargePointId);
+                await RemoveWebSocket(chargePointId, dto).ConfigureAwait(false);
+                return;
+            }
+            if (configurationError != null)
+            {
+                settings.OcppChargePointConfigurationErrors[chargePointId] = configurationError;
+                //A charging station that did not accept every required key must not be controlled, also when it is already
+                //known: without a connection no connector state exists, so nothing is sent to it. The charge point
+                //reconnects by itself, and every connect tries the configuration again.
+                await RemoveWebSocket(chargePointId, dto).ConfigureAwait(false);
+                return;
+            }
+            settings.OcppChargePointConfigurationErrors.TryRemove(chargePointId, out _);
             var chargingConnectorIds = await GetChargingConnectorIds(chargePointId);
             foreach (var chargingConnectorId in chargingConnectorIds)
             {
@@ -125,6 +148,8 @@ public sealed class OcppWebSocketConnectionHandlingService(
         else
         {
             logger.LogWarning("Failed to add WebSocket connection for {chargePointId}", chargePointId);
+            //Otherwise the request of the OCPP controller would wait for this connection forever.
+            lifetimeTcs.TrySetResult(null);
         }
     }
 
@@ -265,7 +290,7 @@ public sealed class OcppWebSocketConnectionHandlingService(
         {
             ArrayPool<byte>.Shared.Return(buffer);
             await messageBuffer.DisposeAsync();
-            await RemoveWebSocket(dto.ChargePointId);
+            await RemoveWebSocket(dto.ChargePointId, dto);
             dto.LifetimeTsc.TrySetResult(null);
             watchdog.Dispose();
             linked.Dispose();
@@ -1159,7 +1184,7 @@ public sealed class OcppWebSocketConnectionHandlingService(
     {
         if (dto.WebSocket.State != WebSocketState.Open)
         {
-            await RemoveWebSocket(dto.ChargePointId);
+            await RemoveWebSocket(dto.ChargePointId, dto);
             return;
         }
 
@@ -1174,14 +1199,32 @@ public sealed class OcppWebSocketConnectionHandlingService(
         catch (Exception ex)
         {
             logger.LogError(ex, "Error sending to {chargePointId}", dto.ChargePointId);
-            await RemoveWebSocket(dto.ChargePointId);
+            await RemoveWebSocket(dto.ChargePointId, dto);
         }
     }
 
-    private async Task RemoveWebSocket(string chargePointId)
+    /// <param name="chargePointId">The charge point whose connection is removed.</param>
+    /// <param name="onlyThisConnection">If set, only this connection is removed. Should the charge point have reconnected
+    /// in the meantime, the newer connection (which already closed this one) is left alone, including its connector
+    /// states.</param>
+    private async Task RemoveWebSocket(string chargePointId, DtoOcppWebSocket? onlyThisConnection = null)
     {
         logger.LogTrace("{method}({chargePointId})", nameof(RemoveWebSocket), chargePointId);
-        if (_connections.TryRemove(chargePointId, out var dto))
+        DtoOcppWebSocket? dto;
+        if (onlyThisConnection == null)
+        {
+            _connections.TryRemove(chargePointId, out dto);
+        }
+        else if (_connections.TryRemove(new KeyValuePair<string, DtoOcppWebSocket>(chargePointId, onlyThisConnection)))
+        {
+            dto = onlyThisConnection;
+        }
+        else
+        {
+            logger.LogDebug("Connection of {chargePointId} was already removed, leaving any newer one alone", chargePointId);
+            return;
+        }
+        if (dto != null)
         {
             logger.LogInformation("Removed WS for {chargePointId}", chargePointId);
             dto.LifetimeTsc.TrySetResult(null);

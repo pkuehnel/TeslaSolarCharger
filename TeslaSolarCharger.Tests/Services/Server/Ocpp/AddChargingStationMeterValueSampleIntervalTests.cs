@@ -74,8 +74,9 @@ public class AddChargingStationMeterValueSampleIntervalTests : TestBase
     [Fact]
     public async Task AStationAcceptingFiveSecondsIsAddedWithFiveSeconds()
     {
-        await _service.AddChargingStationIfNotExisting(ChargePointId, CancellationToken.None);
+        var error = await _service.AddChargingStationIfNotExisting(ChargePointId, CancellationToken.None);
 
+        Assert.Null(error);
         var station = await StoredStation();
         Assert.NotNull(station);
         Assert.Equal(5, station.MeterValueSampleIntervalSeconds);
@@ -109,9 +110,11 @@ public class AddChargingStationMeterValueSampleIntervalTests : TestBase
     {
         NotAccepted();
 
-        await _service.AddChargingStationIfNotExisting(ChargePointId, CancellationToken.None);
+        var error = await _service.AddChargingStationIfNotExisting(ChargePointId, CancellationToken.None);
 
         Assert.Null(await StoredStation());
+        //Shown to the user as the reason why the charging station is not controlled.
+        Assert.Equal("The charge point did not accept MeterValueSampleInterval", error);
         _configuration.Verify(c => c.NumberOfConnectors(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
         _configuration.Verify(c => c.RebootCharger(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
@@ -122,9 +125,46 @@ public class AddChargingStationMeterValueSampleIntervalTests : TestBase
         await AddStoredStation(15);
         NotAccepted();
 
-        await _service.AddChargingStationIfNotExisting(ChargePointId, CancellationToken.None);
+        //An existing station is refused as well.
+        Assert.NotNull(await _service.AddChargingStationIfNotExisting(ChargePointId, CancellationToken.None));
 
         Assert.Equal(15, (await StoredStation())!.MeterValueSampleIntervalSeconds);
+    }
+
+    [Fact]
+    public async Task AnUnreadableNumberOfConnectorsRefusesTheStation()
+    {
+        _configuration.Setup(c => c.NumberOfConnectors(ChargePointId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Result<int?>(null, "no answer", null));
+
+        Assert.Contains("NumberOfConnectors", await _service.AddChargingStationIfNotExisting(ChargePointId, CancellationToken.None));
+        Assert.Null(await StoredStation());
+    }
+
+    [Fact]
+    public async Task AnUnreadablePhaseSwitchCapabilityRefusesTheStation()
+    {
+        _configuration.Setup(c => c.CanSwitchBetween1And3Phases(ChargePointId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Result<bool?>(null, "no answer", null));
+
+        Assert.Contains("ConnectorSwitch3to1PhaseSupported", await _service.AddChargingStationIfNotExisting(ChargePointId, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task DeletingAStationForgetsWhyItWasRefused()
+    {
+        //A station added again under the same id must not show the reason of the deleted one.
+        await AddStoredStation(15);
+        var settings = new Settings();
+        settings.OcppChargePointConfigurationErrors[ChargePointId] = "The charge point did not accept MeterValueSampleInterval";
+        var service = new OcppChargingStationConfigurationService(Moq.Mock.Of<ILogger<OcppChargingStationConfigurationService>>(), Context,
+            _configuration.Object, Moq.Mock.Of<IConfigurationWrapper>(), Moq.Mock.Of<ISetupStateService>(), settings);
+        var stationId = (await StoredStation())!.Id;
+
+        await service.DeleteChargingStation(stationId);
+
+        Assert.False(settings.OcppChargePointConfigurationErrors.ContainsKey(ChargePointId));
+        Assert.Null(await StoredStation());
     }
 
     [Fact]
@@ -183,10 +223,26 @@ public class AddChargingStationMeterValueSampleIntervalTests : TestBase
     }
 
     [Fact]
-    public async Task StationsWithTheDefaultIntervalDoNotCount()
+    public async Task StationsWithTheDefaultIntervalCountAsWell()
     {
+        //Also five seconds require a minimum time between power changes (3 x 5 s).
         await AddStation(1, "FAST", 5, true);
-        await AddStation(2, "UNKNOWN", null, true);
+
+        Assert.Equal(new DtoSlowestChargingStation("FAST", 5), await _service.GetSlowestChargingStation());
+    }
+
+    [Fact]
+    public async Task AStationNotConfiguredSinceTheUpdateCountsWithTheDefault()
+    {
+        await AddStation(1, "UNKNOWN", null, true);
+
+        Assert.Equal(new DtoSlowestChargingStation("UNKNOWN", 5), await _service.GetSlowestChargingStation());
+    }
+
+    [Fact]
+    public async Task WithoutManagedStationsThereIsNoSlowestStation()
+    {
+        await AddStation(1, "UNMANAGED", 60, false);
 
         Assert.Null(await _service.GetSlowestChargingStation());
     }
