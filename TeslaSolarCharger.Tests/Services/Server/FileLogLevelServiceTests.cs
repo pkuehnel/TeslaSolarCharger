@@ -26,8 +26,7 @@ public class FileLogLevelServiceTests(ITestOutputHelper outputHelper) : TestBase
     private void SetStoredConfiguration(bool? persistFileLogLevel, string? persistedFileLogLevel = null)
     {
         var configurationWrapper = Mock.Mock<IConfigurationWrapper>();
-        configurationWrapper.Setup(x => x.PersistFileLogLevel())
-            .Returns(persistFileLogLevel ?? ConfigurationDefaults.PersistFileLogLevel);
+        configurationWrapper.Setup(x => x.IsBaseConfigurationJsonRelevant()).ReturnsAsync(true);
         configurationWrapper.Setup(x => x.GetBaseConfigurationAsync())
             .ReturnsAsync(() => new DtoBaseConfiguration
             {
@@ -35,40 +34,6 @@ public class FileLogLevelServiceTests(ITestOutputHelper outputHelper) : TestBase
                 PersistedFileLogLevel = persistedFileLogLevel,
                 MqttClientIdPrefix = "Untouched-",
             });
-    }
-
-    [Theory]
-    [InlineData("Verbose", LogEventLevel.Verbose)]
-    [InlineData("debug", LogEventLevel.Debug)]
-    [InlineData("INFORMATION", LogEventLevel.Information)]
-    [InlineData("Warning", LogEventLevel.Warning)]
-    [InlineData("Error", LogEventLevel.Error)]
-    [InlineData("Fatal", LogEventLevel.Fatal)]
-    [InlineData("1", LogEventLevel.Debug)]
-    public void TryParseLogLevel_AcceptsEveryDefinedLevel(string value, LogEventLevel expected)
-    {
-        Assert.True(FileLogLevelService.TryParseLogLevel(value, out var level));
-        Assert.Equal(expected, level);
-    }
-
-    [Theory]
-    [InlineData(null)]
-    [InlineData("")]
-    [InlineData(" ")]
-    [InlineData("Trace")]
-    [InlineData("42")]
-    [InlineData("-1")]
-    public void TryParseLogLevel_RefusesUnknownLevels(string? value)
-    {
-        Assert.False(FileLogLevelService.TryParseLogLevel(value, out _));
-    }
-
-    [Fact]
-    public void ParseLogLevel_ThrowsForUnknownLevels()
-    {
-        var exception = Assert.Throws<ArgumentException>(() => FileLogLevelService.ParseLogLevel("Loud", "level"));
-        Assert.Equal("level", exception.ParamName);
-        Assert.Equal(LogEventLevel.Warning, FileLogLevelService.ParseLogLevel("warning", "level"));
     }
 
     [Theory]
@@ -90,6 +55,54 @@ public class FileLogLevelServiceTests(ITestOutputHelper outputHelper) : TestBase
         };
 
         Assert.Equal(expected, FileLogLevelService.GetFileLogLevelToRestore(configuration));
+    }
+
+    [Theory]
+    [InlineData(true, "Debug", LogEventLevel.Debug, LogEventLevel.Debug)]
+    [InlineData(null, "Debug", null, FileLogLevelService.DefaultFileLogLevel)]
+    [InlineData(false, "Debug", null, FileLogLevelService.DefaultFileLogLevel)]
+    [InlineData(true, "Loud", null, FileLogLevelService.DefaultFileLogLevel)]
+    public async Task ApplyPersistedFileLogLevel_SetsTheKeptLevelOrTheDefault(bool? persistFileLogLevel, string? persistedFileLogLevel,
+        LogEventLevel? expectedResult, LogEventLevel expectedLevel)
+    {
+        SetStoredConfiguration(persistFileLogLevel, persistedFileLogLevel);
+        //E.g. the level kept before a backup restore replaced the configuration
+        _fileLogLevelSwitch.MinimumLevel = LogEventLevel.Verbose;
+
+        var result = await FileLogLevelService.ApplyPersistedFileLogLevel(Mock.Mock<IConfigurationWrapper>().Object, _fileLogLevelSwitch);
+
+        Assert.Equal(expectedResult, result);
+        Assert.Equal(expectedLevel, _fileLogLevelSwitch.MinimumLevel);
+    }
+
+    /// <summary>
+    /// A first start has no base configuration yet; it must not be created before a pending restore is processed.
+    /// </summary>
+    [Fact]
+    public async Task ApplyPersistedFileLogLevel_WithoutConfigurationFile_DoesNotReadIt()
+    {
+        var configurationWrapper = Mock.Mock<IConfigurationWrapper>();
+        configurationWrapper.Setup(x => x.IsBaseConfigurationJsonRelevant()).ReturnsAsync(false);
+
+        var result = await FileLogLevelService.ApplyPersistedFileLogLevel(configurationWrapper.Object, _fileLogLevelSwitch);
+
+        Assert.Null(result);
+        Assert.Equal(LogEventLevel.Fatal, _fileLogLevelSwitch.MinimumLevel);
+        configurationWrapper.Verify(x => x.GetBaseConfigurationAsync(), Times.Never);
+    }
+
+    [Fact]
+    public async Task ApplyPersistedFileLogLevel_WithUnreadableConfiguration_KeepsTheLevelAndDoesNotThrow()
+    {
+        var configurationWrapper = Mock.Mock<IConfigurationWrapper>();
+        configurationWrapper.Setup(x => x.IsBaseConfigurationJsonRelevant()).ReturnsAsync(true);
+        configurationWrapper.Setup(x => x.GetBaseConfigurationAsync()).ThrowsAsync(new InvalidOperationException("broken json"));
+        _fileLogLevelSwitch.MinimumLevel = LogEventLevel.Error;
+
+        var result = await FileLogLevelService.ApplyPersistedFileLogLevel(configurationWrapper.Object, _fileLogLevelSwitch);
+
+        Assert.Null(result);
+        Assert.Equal(LogEventLevel.Error, _fileLogLevelSwitch.MinimumLevel);
     }
 
     [Fact]

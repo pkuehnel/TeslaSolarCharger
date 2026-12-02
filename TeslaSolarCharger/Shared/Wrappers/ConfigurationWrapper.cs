@@ -268,11 +268,6 @@ public class ConfigurationWrapper(
         return GetBaseConfiguration().UseBleDebug;
     }
 
-    public bool PersistFileLogLevel()
-    {
-        return GetBaseConfiguration().PersistFileLogLevel ?? ConfigurationDefaults.PersistFileLogLevel;
-    }
-
     public int BleDataRefreshIntervalSeconds()
     {
         //Null means the user never decided, so fall back to the current default. An interval below one second makes no
@@ -1140,8 +1135,12 @@ public class ConfigurationWrapper(
             logger.LogWarning(ex, "Could not complete backup cleanup for {Config}", configFileLocation);
         }
         await File.WriteAllTextAsync(configFileLocation, jsonFileContent).ConfigureAwait(false);
-        var cache = MemoryCache.Default;
-        cache.Remove(_baseConfigurationMemoryCacheName, CacheEntryRemovedReason.ChangeMonitorChanged);
+        InvalidateBaseConfigurationCache();
+    }
+
+    public void InvalidateBaseConfigurationCache()
+    {
+        MemoryCache.Default.Remove(_baseConfigurationMemoryCacheName, CacheEntryRemovedReason.ChangeMonitorChanged);
     }
 
     //This method is used as before 2025-11-01 on each base config save a backup file was created. These need to be deleted.

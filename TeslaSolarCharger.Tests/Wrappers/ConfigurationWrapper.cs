@@ -56,31 +56,33 @@ public class ConfigurationWrapper : TestBase
             () => Assert.Equal(expected, configurationWrapper.ChargeHomeBatterySocBufferInPercent()));
     }
 
-    [Theory]
-    [InlineData(null, false)]
-    [InlineData(false, false)]
-    [InlineData(true, true)]
-    public void PersistFileLogLevel_IsOnlyTrueWhenTheUserEnabledIt(bool? stored, bool expected)
-    {
-        var configurationWrapper = Mock.Create<Shared.Wrappers.ConfigurationWrapper>();
-        var configuration = new DtoBaseConfiguration { PersistFileLogLevel = stored, };
-
-        WithStoredBaseConfiguration(configuration,
-            () => Assert.Equal(expected, configurationWrapper.PersistFileLogLevel()));
-    }
-
     /// <summary>
     /// Configuration files written before the setting existed do not contain it, which must keep the old behaviour.
     /// </summary>
     [Fact]
-    public void PersistFileLogLevel_MissingInAnExistingConfiguration_IsNotKept()
+    public void PersistFileLogLevel_MissingInAnExistingConfiguration_KeepsNoLevel()
     {
         var configurationWrapper = Mock.Create<Shared.Wrappers.ConfigurationWrapper>();
 
         WithStoredBaseConfiguration("{\"UseBleDebug\":true}", () =>
         {
-            Assert.False(configurationWrapper.PersistFileLogLevel());
-            Assert.Null(configurationWrapper.GetBaseConfigurationAsync().GetAwaiter().GetResult().PersistedFileLogLevel);
+            var configuration = configurationWrapper.GetBaseConfigurationAsync().GetAwaiter().GetResult();
+            Assert.Null(configuration.PersistFileLogLevel);
+            Assert.Null(configuration.PersistedFileLogLevel);
+            Assert.Null(Server.Services.FileLogLevelService.GetFileLogLevelToRestore(configuration));
+        });
+    }
+
+    [Fact]
+    public void InvalidateBaseConfigurationCache_RemovesTheCachedConfiguration()
+    {
+        var configurationWrapper = Mock.Create<Shared.Wrappers.ConfigurationWrapper>();
+
+        WithStoredBaseConfiguration("{}", () =>
+        {
+            configurationWrapper.InvalidateBaseConfigurationCache();
+
+            Assert.Null(MemoryCache.Default.Get(BaseConfigurationCacheName));
         });
     }
 

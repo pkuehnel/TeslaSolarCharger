@@ -96,14 +96,15 @@ builder.Services.AddSingleton<IInMemorySink>(inMemorySink);
 var inMemoryLevelSwitch = new LoggingLevelSwitch(LogEventLevel.Verbose);
 builder.Services.AddKeyedSingleton(StaticConstants.InMemoryLogDependencyInjectionKey, inMemoryLevelSwitch);
 
-var fileLevelSwitch = new LoggingLevelSwitch(LogEventLevel.Fatal);
+var fileLevelSwitch = new LoggingLevelSwitch(FileLogLevelService.DefaultFileLogLevel);
 builder.Services.AddKeyedSingleton(StaticConstants.FileLogDependencyInjectionKey, fileLevelSwitch);
 builder.Services.AddLocalization();
 
 var app = builder.Build();
 
 var configurationWrapper = app.Services.GetRequiredService<IConfigurationWrapper>();
-var restoredFileLogLevel = await RestorePersistedFileLogLevel(configurationWrapper, fileLevelSwitch).ConfigureAwait(false);
+//Before the logger is created, so the startup is logged with the kept level as well
+var restoredFileLogLevel = await FileLogLevelService.ApplyPersistedFileLogLevel(configurationWrapper, fileLevelSwitch).ConfigureAwait(false);
 
 Log.Logger = new LoggerConfiguration()
     .MinimumLevel.Verbose()// overall minimum
@@ -200,31 +201,6 @@ app.MapHub<AppStateHub>("/appStateHub");
 
 app.Run();
 
-//Runs before the logger is created so the startup is logged with the kept level. Reads only an existing file: the
-//config directory and a first base configuration are created later in DoStartupStuff, after a pending restore.
-async Task<LogEventLevel?> RestorePersistedFileLogLevel(IConfigurationWrapper wrapper, LoggingLevelSwitch levelSwitch)
-{
-    try
-    {
-        if (!File.Exists(wrapper.BaseConfigFileFullName()))
-        {
-            return null;
-        }
-        var level = FileLogLevelService.GetFileLogLevelToRestore(await wrapper.GetBaseConfigurationAsync().ConfigureAwait(false));
-        if (level != null)
-        {
-            levelSwitch.MinimumLevel = level.Value;
-        }
-        return level;
-    }
-    catch (Exception ex)
-    {
-        //No logger exists yet, and a broken base configuration is reported by the regular startup.
-        Console.WriteLine($"Could not restore the persisted file log level: {ex.Message}");
-        return null;
-    }
-}
-
 async Task DoStartupStuff(WebApplication webApplication, ILogger<Program> logger1, IConfigurationWrapper configurationWrapper1)
 {
     using var startupScope = webApplication.Services.CreateScope();
@@ -244,7 +220,13 @@ async Task DoStartupStuff(WebApplication webApplication, ILogger<Program> logger
             Directory.CreateDirectory(configFileDirectory);
         }
         var baseConfigurationService = startupScope.ServiceProvider.GetRequiredService<IBaseConfigurationService>();
-        baseConfigurationService.ProcessPendingRestore();
+        if (baseConfigurationService.ProcessPendingRestore())
+        {
+            //The restored base configuration decides whether and which file log level is kept. Without this the
+            //startup save below would overwrite the restored level with the one from before the restore.
+            await FileLogLevelService.ApplyPersistedFileLogLevel(stratupScopedConfigurationWrapper, fileLevelSwitch).ConfigureAwait(false);
+            logger1.LogInformation("File log level after restore: {fileLogLevel}", fileLevelSwitch.MinimumLevel);
+        }
         var teslaSolarChargerContext = startupScope.ServiceProvider.GetRequiredService<ITeslaSolarChargerContext>();
         // Before migration, temporarily enable detailed EF Core logging
         var migrationLogger = new LoggerConfiguration()

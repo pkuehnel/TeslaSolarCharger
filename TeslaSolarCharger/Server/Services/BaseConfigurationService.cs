@@ -175,14 +175,14 @@ public class BaseConfigurationService(
         }
     }
 
-    public void ProcessPendingRestore()
+    public bool ProcessPendingRestore()
     {
         logger.LogTrace("{method}()", nameof(ProcessPendingRestore));
         var pendingRestorePath = configurationWrapper.PendingRestoreDirectory();
         if (!Directory.Exists(pendingRestorePath))
         {
             logger.LogInformation("No pending restore found at: {pendingRestorePath}", pendingRestorePath);
-            return;
+            return false;
         }
         var files = Directory.GetFiles(pendingRestorePath, "*.zip");
         if (files.Length == 0)
@@ -199,7 +199,7 @@ public class BaseConfigurationService(
             {
                 logger.LogError(ex, "Couldn't clean up pending restore directory: {pendingRestorePath}", pendingRestorePath);
             }
-            return;
+            return false;
         }
 
         if (files.Length > 1)
@@ -209,7 +209,7 @@ public class BaseConfigurationService(
             {
                 File.Delete(file);
             }
-            return;
+            return false;
         }
 
         var fileToRestore = files.Single();
@@ -236,11 +236,13 @@ public class BaseConfigurationService(
 
             // Copy restored files
             CopyFiles(extractedFilesDirectory, configFileDirectoryPath);
+            configurationWrapper.InvalidateBaseConfigurationCache();
 
             // Clean up pending restore file
             File.Delete(fileToRestore);
 
             logger.LogInformation("Pending restore completed successfully");
+            return true;
         }
         catch (Exception ex)
         {

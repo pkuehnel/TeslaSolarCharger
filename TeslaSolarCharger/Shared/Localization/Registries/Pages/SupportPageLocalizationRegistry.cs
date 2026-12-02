@@ -46,7 +46,7 @@ public class SupportPageLocalizationRegistry : TextLocalizationRegistry<SupportP
             new TextLocalizationTranslation(LanguageCodes.English,
                 "Resets to Fatal on restart unless \"Keep file log level after restart\" is enabled in Base Configuration > Advanced settings."),
             new TextLocalizationTranslation(LanguageCodes.German,
-                "Wird beim Neustart auf Fatal zurückgesetzt, außer \"Datei-Protokollebene nach Neustart beibehalten\" ist in der Basiskonfiguration unter Erweiterte Einstellungen aktiviert."));
+                "Wird beim Neustart auf Fatal zurückgesetzt, sofern nicht \"Datei-Protokollebene nach Neustart beibehalten\" in der Basiskonfiguration unter Erweiterte Einstellungen aktiviert ist."));
 
         Register(TranslationKeys.SupportDownloadServerFileLogsButton,
             new TextLocalizationTranslation(LanguageCodes.English, "Download Server File Logs"),

@@ -6,6 +6,7 @@ using System.Text;
 using TeslaSolarCharger.Model.Contracts;
 using TeslaSolarCharger.Server.Dtos;
 using TeslaSolarCharger.Server.Dtos.Ocpp;
+using TeslaSolarCharger.Server.Helper;
 using TeslaSolarCharger.Server.Services.ChargepointAction;
 using TeslaSolarCharger.Server.Services.Contracts;
 using TeslaSolarCharger.Shared.Contracts;
@@ -160,7 +161,7 @@ public class DebugService(ILogger<DebugService> logger,
     public void SetInMemoryLogLevel(string level)
     {
         logger.LogTrace("{method} {level}", nameof(SetInMemoryLogLevel), level);
-        inMemoryLogLevelSwitch.MinimumLevel = FileLogLevelService.ParseLogLevel(level, nameof(level));
+        inMemoryLogLevelSwitch.MinimumLevel = LogLevelParser.Parse(level, nameof(level));
     }
 
     public int GetLogCapacity()

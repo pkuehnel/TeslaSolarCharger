@@ -13,7 +13,8 @@ public interface IBaseConfigurationService
     List<DtoBackupFileInformation> GetAutoBackupFileInformations();
     Task<byte[]> DownloadAutoBackup(string fileName);
     Task<(Stream stream, string fileName)> DownloadBackupStream(string? backupZipDestinationDirectory);
-    void ProcessPendingRestore();
+    /// <returns>True if a backup was restored.</returns>
+    bool ProcessPendingRestore();
     bool HomeBatteryValuesAvailable();
     DtoDynamicMinSocSettings GetDynamicMinSocSettings();
 }
