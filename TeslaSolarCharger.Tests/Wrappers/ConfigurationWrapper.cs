@@ -56,6 +56,34 @@ public class ConfigurationWrapper : TestBase
             () => Assert.Equal(expected, configurationWrapper.ChargeHomeBatterySocBufferInPercent()));
     }
 
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public void PersistFileLogLevel_IsOnlyTrueWhenTheUserEnabledIt(bool? stored, bool expected)
+    {
+        var configurationWrapper = Mock.Create<Shared.Wrappers.ConfigurationWrapper>();
+        var configuration = new DtoBaseConfiguration { PersistFileLogLevel = stored, };
+
+        WithStoredBaseConfiguration(configuration,
+            () => Assert.Equal(expected, configurationWrapper.PersistFileLogLevel()));
+    }
+
+    /// <summary>
+    /// Configuration files written before the setting existed do not contain it, which must keep the old behaviour.
+    /// </summary>
+    [Fact]
+    public void PersistFileLogLevel_MissingInAnExistingConfiguration_IsNotKept()
+    {
+        var configurationWrapper = Mock.Create<Shared.Wrappers.ConfigurationWrapper>();
+
+        WithStoredBaseConfiguration("{\"UseBleDebug\":true}", () =>
+        {
+            Assert.False(configurationWrapper.PersistFileLogLevel());
+            Assert.Null(configurationWrapper.GetBaseConfigurationAsync().GetAwaiter().GetResult().PersistedFileLogLevel);
+        });
+    }
+
     /// <summary>
     /// Settings that were removed stay in existing configuration files until the next save, so they must not break loading.
     /// </summary>

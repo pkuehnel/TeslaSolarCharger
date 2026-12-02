@@ -164,6 +164,7 @@ public static class ServiceCollectionExtensions
             .AddTransient<ITeslaService, TeslaFleetApiService>()
             .AddTransient<IPasswordGenerationService, PasswordGenerationService>()
             .AddTransient<IDebugService, DebugService>()
+            .AddTransient<IFileLogLevelService, FileLogLevelService>()
             .AddTransient<IFleetTelemetryConfigurationService, FleetTelemetryConfigurationService>()
             .AddTransient<IMeterValueLogService, MeterValueLogService>()
             .AddTransient<IWeatherDataService, WeatherDataService>()

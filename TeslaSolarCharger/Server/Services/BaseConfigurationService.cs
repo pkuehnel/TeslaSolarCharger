@@ -3,6 +3,7 @@ using System.IO.Compression;
 using TeslaSolarCharger.Model.Contracts;
 using TeslaSolarCharger.Server.Contracts;
 using TeslaSolarCharger.Server.Scheduling;
+using TeslaSolarCharger.Server.Services.Contracts;
 using TeslaSolarCharger.Shared.Contracts;
 using TeslaSolarCharger.Shared.Dtos;
 using TeslaSolarCharger.Shared.Dtos.BaseConfiguration;
@@ -22,7 +23,8 @@ public class BaseConfigurationService(
     IDbConnectionStringHelper dbConnectionStringHelper,
     IConstants constants,
     IDateTimeProvider dateTimeProvider,
-    IAppStateNotifier appStateNotifier)
+    IAppStateNotifier appStateNotifier,
+    IFileLogLevelService fileLogLevelService)
     : IBaseConfigurationService
 {
     public async Task UpdateBaseConfigurationAsync(DtoBaseConfiguration baseConfiguration)
@@ -30,6 +32,8 @@ public class BaseConfigurationService(
         logger.LogTrace("{method}({@baseConfiguration})", nameof(UpdateBaseConfigurationAsync), baseConfiguration);
         var restartNeeded = await jobManager.StopJobs().ConfigureAwait(false);
         await teslaMateMqttService.DisconnectClient("configuration change").ConfigureAwait(false);
+        //The configuration may come from the client, whose copy of the persisted file log level can be stale.
+        fileLogLevelService.SetPersistedFileLogLevel(baseConfiguration);
         await configurationWrapper.UpdateBaseConfigurationAsync(baseConfiguration).ConfigureAwait(false);
         if (!configurationWrapper.GetVehicleDataFromTesla())
         {

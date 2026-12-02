@@ -103,6 +103,7 @@ builder.Services.AddLocalization();
 var app = builder.Build();
 
 var configurationWrapper = app.Services.GetRequiredService<IConfigurationWrapper>();
+var restoredFileLogLevel = await RestorePersistedFileLogLevel(configurationWrapper, fileLevelSwitch).ConfigureAwait(false);
 
 Log.Logger = new LoggerConfiguration()
     .MinimumLevel.Verbose()// overall minimum
@@ -128,6 +129,10 @@ Log.Logger = new LoggerConfiguration()
 
 var logger = app.Services.GetRequiredService<ILogger<Program>>();
 logger.LogTrace("Logger created.");
+if (restoredFileLogLevel != null)
+{
+    logger.LogInformation("Restored persisted file log level {fileLogLevel}", restoredFileLogLevel);
+}
 HttpsUrlConfigurator.LogDecision(logger, httpsUrlDecision);
 _ = DoStartupStuff(app, logger, configurationWrapper);
 
@@ -194,6 +199,31 @@ app.MapControllers();
 app.MapHub<AppStateHub>("/appStateHub");
 
 app.Run();
+
+//Runs before the logger is created so the startup is logged with the kept level. Reads only an existing file: the
+//config directory and a first base configuration are created later in DoStartupStuff, after a pending restore.
+async Task<LogEventLevel?> RestorePersistedFileLogLevel(IConfigurationWrapper wrapper, LoggingLevelSwitch levelSwitch)
+{
+    try
+    {
+        if (!File.Exists(wrapper.BaseConfigFileFullName()))
+        {
+            return null;
+        }
+        var level = FileLogLevelService.GetFileLogLevelToRestore(await wrapper.GetBaseConfigurationAsync().ConfigureAwait(false));
+        if (level != null)
+        {
+            levelSwitch.MinimumLevel = level.Value;
+        }
+        return level;
+    }
+    catch (Exception ex)
+    {
+        //No logger exists yet, and a broken base configuration is reported by the regular startup.
+        Console.WriteLine($"Could not restore the persisted file log level: {ex.Message}");
+        return null;
+    }
+}
 
 async Task DoStartupStuff(WebApplication webApplication, ILogger<Program> logger1, IConfigurationWrapper configurationWrapper1)
 {

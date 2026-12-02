@@ -268,6 +268,11 @@ public class ConfigurationWrapper(
         return GetBaseConfiguration().UseBleDebug;
     }
 
+    public bool PersistFileLogLevel()
+    {
+        return GetBaseConfiguration().PersistFileLogLevel ?? ConfigurationDefaults.PersistFileLogLevel;
+    }
+
     public int BleDataRefreshIntervalSeconds()
     {
         //Null means the user never decided, so fall back to the current default. An interval below one second makes no

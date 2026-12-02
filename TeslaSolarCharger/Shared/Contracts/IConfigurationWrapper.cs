@@ -112,6 +112,12 @@ public interface IConfigurationWrapper
     bool UseBleDebug();
 
     /// <summary>
+    /// Whether the file log level is kept across restarts. Resolves the nullable base configuration value to
+    /// <see cref="Dtos.BaseConfiguration.ConfigurationDefaults.PersistFileLogLevel"/> when the user never decided.
+    /// </summary>
+    bool PersistFileLogLevel();
+
+    /// <summary>
     /// Seconds between two BLE data refresh runs. Resolves the nullable base configuration value to
     /// <see cref="Dtos.BaseConfiguration.ConfigurationDefaults.BleDataRefreshIntervalSeconds"/> when the user never
     /// set it.
