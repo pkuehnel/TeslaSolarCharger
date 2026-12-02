@@ -39,6 +39,13 @@ public interface IConfigurationWrapper
     Task SaveBaseConfiguration(DtoBaseConfiguration baseConfiguration);
     Task<bool> IsBaseConfigurationJsonRelevant();
     Task UpdateBaseConfigurationAsync(DtoBaseConfiguration dtoBaseConfiguration);
+
+    /// <summary>
+    /// Makes the next read load the base configuration file again. Needed after the file was replaced outside of
+    /// <see cref="UpdateBaseConfigurationAsync"/>: the file watcher that invalidates the cache otherwise reports the
+    /// change asynchronously, so a read right after the replacement could still return the old content.
+    /// </summary>
+    void InvalidateBaseConfigurationCache();
     Dictionary<string, string> CurrentPowerToGridHeaders();
     Dictionary<string, string> CurrentInverterPowerHeaders();
     decimal CurrentInverterPowerCorrectionFactor();

@@ -390,6 +390,14 @@ public class BaseConfigurationBasePropertyLocalization : PropertyLocalizationReg
                 "BLE-Debug-Protokollierung",
                 "Lässt den BLE-Container die detaillierte Kommunikation mit den Fahrzeugen protokollieren. Nur zur Fehlersuche aktivieren, da die Protokolle sehr groß werden. Eine Änderung startet den Worker-Prozess eines Bluetooth-Adapters neu, sobald das nächste Fahrzeug auf diesem Adapter kontaktiert wird, wodurch die Verbindung zu diesem Fahrzeug kurz unterbrochen wird."));
 
+        Register(x => x.PersistFileLogLevel,
+            new PropertyLocalizationTranslation(LanguageCodes.English,
+                "Keep file log level after restart",
+                "When enabled, the file log level selected on the Support page is kept and applied again after a restart. Otherwise every restart sets it back to Fatal. Detailed levels like Verbose or Debug create large log files, which are kept for two days. Leave undecided to use the default (not kept)."),
+            new PropertyLocalizationTranslation(LanguageCodes.German,
+                "Datei-Protokollebene nach Neustart beibehalten",
+                "Wenn aktiviert, wird die auf der Support-Seite gewählte Datei-Protokollebene gespeichert und nach einem Neustart wieder angewendet. Andernfalls wird sie bei jedem Neustart auf Fatal zurückgesetzt. Detaillierte Ebenen wie Verbose oder Debug erzeugen große Protokolldateien, die zwei Tage aufbewahrt werden. Unentschieden lassen für den Standardwert (nicht beibehalten)."));
+
         Register(x => x.UseTeslaMateIntegration,
             new PropertyLocalizationTranslation(LanguageCodes.English,
                 "Use TeslaMate Integration",

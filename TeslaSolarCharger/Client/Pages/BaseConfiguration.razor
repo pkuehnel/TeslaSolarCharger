@@ -162,6 +162,10 @@ else
                 <GenericInput T="int?" For="() => _dtoBaseConfiguration.Item.BlePresenceMaxAgeSeconds" />
                 <GenericInput For="() => _dtoBaseConfiguration.Item.UseBleDebug" />
                 <hr/>
+                <GenericInput T="bool?"
+                              For="() => _dtoBaseConfiguration.Item.PersistFileLogLevel"
+                              TriState="true" />
+                <hr/>
                 <GenericInput For="() => _dtoBaseConfiguration.Item.MqttClientIdPrefix" />
                 <hr/>
 

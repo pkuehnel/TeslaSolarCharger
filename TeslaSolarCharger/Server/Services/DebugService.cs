@@ -1,12 +1,12 @@
 ﻿using Microsoft.EntityFrameworkCore;
 using PkSoftwareService.Custom.Backend;
-using Serilog.Events;
 using System.IO.Compression;
 using System.Linq.Expressions;
 using System.Text;
 using TeslaSolarCharger.Model.Contracts;
 using TeslaSolarCharger.Server.Dtos;
 using TeslaSolarCharger.Server.Dtos.Ocpp;
+using TeslaSolarCharger.Server.Helper;
 using TeslaSolarCharger.Server.Services.ChargepointAction;
 using TeslaSolarCharger.Server.Services.Contracts;
 using TeslaSolarCharger.Shared.Contracts;
@@ -23,7 +23,6 @@ public class DebugService(ILogger<DebugService> logger,
     ITeslaSolarChargerContext context,
     IInMemorySink inMemorySink,
     [FromKeyedServices(StaticConstants.InMemoryLogDependencyInjectionKey)] Serilog.Core.LoggingLevelSwitch inMemoryLogLevelSwitch,
-    [FromKeyedServices(StaticConstants.FileLogDependencyInjectionKey)] Serilog.Core.LoggingLevelSwitch fileLogLevelSwitch,
     IOcppChargePointActionService ocppChargePointActionService,
     IConstants constants,
     ISettings settings,
@@ -158,30 +157,11 @@ public class DebugService(ILogger<DebugService> logger,
         logger.LogTrace("{method}", nameof(GetInMemoryLogLevel));
         return inMemoryLogLevelSwitch.MinimumLevel.ToString();
     }
-    public string GetFileLogLevel()
-    {
-        logger.LogTrace("{method}", nameof(GetFileLogLevel));
-        return fileLogLevelSwitch.MinimumLevel.ToString();
-    }
 
     public void SetInMemoryLogLevel(string level)
     {
         logger.LogTrace("{method} {level}", nameof(SetInMemoryLogLevel), level);
-        if (!Enum.TryParse<LogEventLevel>(level, true, out var newLevel))
-        {
-            throw new ArgumentException("Invalid log level. Use one of: Verbose, Debug, Information, Warning, Error, Fatal", nameof(level));
-        }
-        inMemoryLogLevelSwitch.MinimumLevel = newLevel;
-    }
-
-    public void SetFileLogLevel(string level)
-    {
-        logger.LogTrace("{method} {level}", nameof(SetFileLogLevel), level);
-        if (!Enum.TryParse<LogEventLevel>(level, true, out var newLevel))
-        {
-            throw new ArgumentException("Invalid log level. Use one of: Verbose, Debug, Information, Warning, Error, Fatal", nameof(level));
-        }
-        fileLogLevelSwitch.MinimumLevel = newLevel;
+        inMemoryLogLevelSwitch.MinimumLevel = LogLevelParser.Parse(level, nameof(level));
     }
 
     public int GetLogCapacity()

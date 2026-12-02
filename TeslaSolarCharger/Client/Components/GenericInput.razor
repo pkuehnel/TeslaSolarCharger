@@ -358,6 +358,7 @@
                                  Disabled="IsDisabled"
                                  ReadOnly="IsReadOnly"
                                  Label="@LabelName"
+                                 TriState="@(TriState && typeof(T) == typeof(bool?))"
                                  Dense="InputMargin == Margin.Dense"
                                  @attributes="@(ShouldBeInErrorState.HasValue ? new Dictionary<string, object>
                                               {
@@ -632,6 +633,13 @@
 
     [Parameter]
     public bool ImmediateValueUpdate { get; set; }
+
+    /// <summary>
+    /// Lets a bool? checkbox cycle through true, false and undecided (null), so a user can return to the default.
+    /// Ignored for other types.
+    /// </summary>
+    [Parameter]
+    public bool TriState { get; set; }
 
     [Parameter]
     public bool Clearable { get; set; }

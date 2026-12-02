@@ -143,6 +143,20 @@ public class BaseConfigurationBase
     /// logs get very large.
     /// </summary>
     public bool UseBleDebug { get; set; }
+
+    /// <summary>
+    /// Keep the file log level selected on the support page across restarts. Nullable on purpose: null means the user
+    /// never decided, so the default (<see cref="ConfigurationDefaults.PersistFileLogLevel"/>) can be changed in a
+    /// future release without overwriting an explicit user decision.
+    /// </summary>
+    public bool? PersistFileLogLevel { get; set; }
+
+    /// <summary>
+    /// The file log level applied at startup while <see cref="PersistFileLogLevel"/> is true. Owned by the server: it
+    /// is set from the running file log level whenever the server saves the base configuration, so a value sent by the
+    /// client is never stored.
+    /// </summary>
+    public string? PersistedFileLogLevel { get; set; }
     //Nullable on purpose: null means the user never decided, so the default
     //(ConfigurationDefaults.BleDataRefreshIntervalSeconds) can be changed in a future release without overwriting an
     //explicit user choice.

@@ -47,4 +47,10 @@ public static class ConfigurationDefaults
     /// MeterValueSampleIntervals, and the ClockAlignedDataInterval. See <see cref="Helper.OcppMeterValueIntervalHelper"/>.
     /// </summary>
     public const int OcppMaxMeterValueIntervalSeconds = 60;
+
+    /// <summary>
+    /// Whether the file log level is kept across restarts when the user never decided. False keeps the behaviour from
+    /// before the setting existed: every restart starts with the default file log level.
+    /// </summary>
+    public const bool PersistFileLogLevel = false;
 }

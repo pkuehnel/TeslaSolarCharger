@@ -36,6 +36,7 @@ public static class TranslationKeys
     public static string SupportInMemoryLogLevelLabel => nameof(SupportInMemoryLogLevelLabel);
     public static string SupportInMemoryLogCapacityLabel => nameof(SupportInMemoryLogCapacityLabel);
     public static string SupportFileLogLevelLabel => nameof(SupportFileLogLevelLabel);
+    public static string SupportFileLogLevelHelperText => nameof(SupportFileLogLevelHelperText);
     public static string SupportDownloadServerFileLogsButton => nameof(SupportDownloadServerFileLogsButton);
     public static string SupportBleContainerLogsSectionTitle => nameof(SupportBleContainerLogsSectionTitle);
     public static string SupportBleContainerUsedByFormat => nameof(SupportBleContainerUsedByFormat);
