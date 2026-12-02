@@ -155,7 +155,8 @@ else
                 <GenericInput For="() => _dtoBaseConfiguration.Item.ChargingSwitchCosts" />
                 <hr/>
                 <GenericInput T="bool?"
-                              For="() => _dtoBaseConfiguration.Item.GetVehicleDataViaBle" />
+                              For="() => _dtoBaseConfiguration.Item.GetVehicleDataViaBle"
+                              TriState="true" />
                 <GenericInput T="int?" For="() => _dtoBaseConfiguration.Item.BleDataRefreshIntervalSeconds" />
                 <GenericInput T="int?" For="() => _dtoBaseConfiguration.Item.BleSleepWindowMinutes" />
                 <GenericInput T="int?" For="() => _dtoBaseConfiguration.Item.BleSleepStabilityMinutes" />
