@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using System.Net.Http;
 using System.Threading;
+using System.Threading.Tasks;
 using Bunit;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
@@ -42,7 +43,7 @@ public class BaseConfigurationPageTests : Bunit.TestContext
     [Theory]
     [InlineData(nameof(BaseConfigurationBase.GetVehicleDataViaBle))]
     [InlineData(nameof(BaseConfigurationBase.PersistFileLogLevel))]
-    public void UndecidableCheckboxesCanReturnToUndecided(string propertyName)
+    public async Task UndecidableCheckboxesCanReturnToUndecided(string propertyName)
     {
         //Sections like value sources, HTTPS or learned energy load their own data and are not under test
         ComponentFactories.AddStub(type => type.Namespace?.StartsWith("TeslaSolarCharger.Client.Components") == true
@@ -53,7 +54,7 @@ public class BaseConfigurationPageTests : Bunit.TestContext
         //The advanced settings are only rendered while their panel is open
         foreach (var panel in page.FindComponents<MudExpansionPanel>())
         {
-            page.InvokeAsync(() => panel.Instance.ExpandAsync());
+            await page.InvokeAsync(() => panel.Instance.ExpandAsync());
         }
 
         var input = page.FindComponents<GenericInput<bool?>>()

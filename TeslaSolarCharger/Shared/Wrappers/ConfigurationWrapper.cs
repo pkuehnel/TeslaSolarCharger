@@ -258,7 +258,7 @@ public class ConfigurationWrapper(
 
     public bool GetVehicleDataViaBle()
     {
-        //null defaults to false while the feature is being tested; will default to true in a future release.
+        //null means the user never decided and uses the default (enabled).
         var value = GetBaseConfiguration().GetVehicleDataViaBle;
         return value ?? true;
     }
