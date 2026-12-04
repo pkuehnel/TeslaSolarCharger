@@ -83,6 +83,12 @@ public class OcppChargePointConfigurationService(ILogger<OcppChargePointConfigur
         }
     }
 
+    /// <summary>
+    /// Whether the charge point can switch between one and three phases. ConnectorSwitch3to1PhaseSupported is an
+    /// optional OCPP 1.6 key (Smart Charging profile) that some charge points (e.g. Easee) do not report at all; a missing
+    /// or unreadable value therefore means "not supported" instead of a configuration error.
+    /// </summary>
+    /// <returns>An error only if the charge point did not answer.</returns>
     public async Task<Result<bool?>> CanSwitchBetween1And3Phases(string chargepointId, CancellationToken cancellationToken)
     {
         logger.LogTrace("{method}({chargepointId})", nameof(CanSwitchBetween1And3Phases), chargepointId);
@@ -92,18 +98,14 @@ public class OcppChargePointConfigurationService(ILogger<OcppChargePointConfigur
             return new(null, configValue.ErrorMessage, null);
         }
 
-        if (configValue.Data == null)
-        {
-            logger.LogError("Could not get can switch between phases for charge point {chargePointId}. Value was null", chargepointId);
-            return new(null, "Value was null", null);
-        }
-
         if (bool.TryParse(configValue.Data, out var boolCanSwitchBetweenPhasesValue))
         {
             return new(boolCanSwitchBetweenPhasesValue, null, null);
         }
 
-        return new(null, $"Could not parse boolean of can switch phases: {configValue.Data}", null);
+        logger.LogWarning("Charge point {chargePointId} does not report a valid {key} (value: {value}), treating phase switching as not supported",
+            chargepointId, ConnectorSwitch3To1PhaseSupportedKey, configValue.Data ?? "none");
+        return new(false, null, null);
     }
 
     public async Task<Result<int?>> NumberOfConnectors(string chargepointId, CancellationToken cancellationToken)

@@ -74,9 +74,14 @@ public class OcppChargePointConfigurationServiceTests
                 _getRequests.Add(getRequest);
                 //A charge point with GetConfigurationMaxKeys = 1 only answers the first requested key.
                 var key = getRequest.Key!.First();
+                //A key the charge point does not know is listed as unknown instead of being answered (OCPP 1.6).
+                if (!_chargePointValues.TryGetValue(key, out var value))
+                {
+                    return new GetConfigurationResponse { ConfigurationKey = new List<KeyValue>(), UnknownKey = new List<string> { key, }, };
+                }
                 return new GetConfigurationResponse
                 {
-                    ConfigurationKey = new List<KeyValue> { new() { Key = key, Value = _chargePointValues[key], }, },
+                    ConfigurationKey = new List<KeyValue> { new() { Key = key, Value = value, }, },
                 };
             });
     }
@@ -375,6 +380,61 @@ public class OcppChargePointConfigurationServiceTests
         Assert.Null(result.Data);
         Assert.Equal(2, _getRequests.Count);
         Assert.Empty(_changeRequests);
+    }
+
+    private const string PhaseSwitchKey = "ConnectorSwitch3to1PhaseSupported";
+
+    [Theory]
+    [InlineData("true", true)]
+    [InlineData("True", true)]
+    [InlineData("false", false)]
+    public async Task AReportedPhaseSwitchCapabilityIsUsedAsIs(string reported, bool expected)
+    {
+        _chargePointValues[PhaseSwitchKey] = reported;
+
+        var result = await NewService().CanSwitchBetween1And3Phases(ChargePointId, CancellationToken.None);
+
+        Assert.False(result.HasError);
+        Assert.Equal(expected, result.Data);
+    }
+
+    [Fact]
+    public async Task AnUnknownPhaseSwitchKeyMeansNotSupported()
+    {
+        //Easee does not know ConnectorSwitch3to1PhaseSupported, an optional OCPP 1.6 key. Refusing the charge point for
+        //that disconnected it on every connect.
+        var result = await NewService().CanSwitchBetween1And3Phases(ChargePointId, CancellationToken.None);
+
+        Assert.False(result.HasError);
+        Assert.False(result.Data);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("yes")]
+    public async Task AnEmptyOrUnreadablePhaseSwitchValueMeansNotSupported(string? reported)
+    {
+        _chargePointValues[PhaseSwitchKey] = reported;
+
+        var result = await NewService().CanSwitchBetween1And3Phases(ChargePointId, CancellationToken.None);
+
+        Assert.False(result.HasError);
+        Assert.False(result.Data);
+    }
+
+    [Fact]
+    public async Task NoAnswerToThePhaseSwitchKeyIsAnError()
+    {
+        //A charge point that does not answer at all is still not used.
+        _connection.Setup(c => c.SendRequestAsync<GetConfigurationResponse>(ChargePointId, "GetConfiguration",
+                It.IsAny<object>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException("no answer"));
+
+        var result = await NewService().CanSwitchBetween1And3Phases(ChargePointId, CancellationToken.None);
+
+        Assert.True(result.HasError);
+        Assert.Null(result.Data);
     }
 
     [Fact]
