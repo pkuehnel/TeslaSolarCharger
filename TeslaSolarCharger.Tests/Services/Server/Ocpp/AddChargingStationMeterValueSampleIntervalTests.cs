@@ -157,6 +157,87 @@ public class AddChargingStationMeterValueSampleIntervalTests : TestBase
         Assert.Single(station.Connectors);
     }
 
+    private async Task AddStationWithPhaseSwitching()
+    {
+        //Configured while the charge point still reported phase switching, with automatic phase switching turned on.
+        Context.OcppChargingStations.Add(new OcppChargingStation(ChargePointId) { Id = 1, CanSwitchBetween1And3Phases = true, });
+        Context.OcppChargingStationConnectors.Add(new OcppChargingStationConnector("Connector 1")
+        {
+            Id = 1, OcppChargingStationId = 1, ConnectorId = 1, AutoSwitchBetween1And3PhasesEnabled = true,
+        });
+        await Context.SaveChangesAsync();
+        DetachAllEntities();
+    }
+
+    private void ReportsPhaseSwitching(bool? canSwitch, string? error = null)
+        => _configuration.Setup(c => c.CanSwitchBetween1And3Phases(ChargePointId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Result<bool?>(canSwitch, error, null));
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(null)]
+    public async Task LostPhaseSwitchingTurnsAutomaticPhaseSwitchingOff(bool? reported)
+    {
+        //False is also what a charge point gets that stopped reporting the optional key. Otherwise TSC would keep switching
+        //phases and the user could not turn it off, as the toggle is only allowed for charge points that can switch.
+        await AddStationWithPhaseSwitching();
+        ReportsPhaseSwitching(reported);
+
+        Assert.Null(await _service.AddChargingStationIfNotExisting(ChargePointId, CancellationToken.None));
+
+        var station = await StoredStation();
+        Assert.NotEqual(true, station!.CanSwitchBetween1And3Phases);
+        Assert.False(Assert.Single(station.Connectors).AutoSwitchBetween1And3PhasesEnabled);
+    }
+
+    [Fact]
+    public async Task OnlyTheFlagOfConnectorsWithAutomaticPhaseSwitchingIsChanged()
+    {
+        await AddStationWithPhaseSwitching();
+        Context.OcppChargingStationConnectors.Add(new OcppChargingStationConnector("Connector 2")
+        {
+            Id = 2, OcppChargingStationId = 1, ConnectorId = 2, AutoSwitchBetween1And3PhasesEnabled = false, MaxCurrent = 16, ShouldBeManaged = true,
+        });
+        await Context.SaveChangesAsync();
+        DetachAllEntities();
+        _configuration.Setup(c => c.NumberOfConnectors(ChargePointId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Result<int?>(2, null, null));
+        ReportsPhaseSwitching(false);
+
+        Assert.Null(await _service.AddChargingStationIfNotExisting(ChargePointId, CancellationToken.None));
+
+        var connectors = (await StoredStation())!.Connectors.OrderBy(c => c.ConnectorId).ToList();
+        Assert.Equal(2, connectors.Count);
+        Assert.All(connectors, c => Assert.False(c.AutoSwitchBetween1And3PhasesEnabled));
+        Assert.Equal(16, connectors[1].MaxCurrent);
+        Assert.True(connectors[1].ShouldBeManaged);
+    }
+
+    [Fact]
+    public async Task AutomaticPhaseSwitchingStaysOnWhileTheChargePointSupportsIt()
+    {
+        await AddStationWithPhaseSwitching();
+        ReportsPhaseSwitching(true);
+
+        Assert.Null(await _service.AddChargingStationIfNotExisting(ChargePointId, CancellationToken.None));
+
+        Assert.True(Assert.Single((await StoredStation())!.Connectors).AutoSwitchBetween1And3PhasesEnabled);
+    }
+
+    [Fact]
+    public async Task NoAnswerDoesNotTurnAutomaticPhaseSwitchingOff()
+    {
+        //A charge point that does not answer is refused; nothing is changed or stored.
+        await AddStationWithPhaseSwitching();
+        ReportsPhaseSwitching(null, "no answer");
+
+        Assert.NotNull(await _service.AddChargingStationIfNotExisting(ChargePointId, CancellationToken.None));
+
+        var station = await StoredStation();
+        Assert.True(station!.CanSwitchBetween1And3Phases);
+        Assert.True(Assert.Single(station.Connectors).AutoSwitchBetween1And3PhasesEnabled);
+    }
+
     [Fact]
     public async Task NoAnswerToThePhaseSwitchKeyRefusesTheStation()
     {

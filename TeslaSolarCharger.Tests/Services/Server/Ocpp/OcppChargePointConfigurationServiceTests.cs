@@ -47,8 +47,10 @@ public class OcppChargePointConfigurationServiceTests
         ChargePointAnswersChangeConfiguration(_ => ConfigurationStatus.Accepted);
     }
 
+    private readonly Mock<ILogger<OcppChargePointConfigurationService>> _logger = new();
+
     private OcppChargePointConfigurationService NewService() => new(
-        Mock.Of<ILogger<OcppChargePointConfigurationService>>(),
+        _logger.Object,
         _connection.Object,
         _configurationWrapper.Object);
 
@@ -402,18 +404,22 @@ public class OcppChargePointConfigurationServiceTests
     public async Task AnUnknownPhaseSwitchKeyMeansNotSupported()
     {
         //Easee does not know ConnectorSwitch3to1PhaseSupported, an optional OCPP 1.6 key. Refusing the charge point for
-        //that disconnected it on every connect.
+        //that disconnected it on every connect. Being valid OCPP, it is no warning on every connect either.
         var result = await NewService().CanSwitchBetween1And3Phases(ChargePointId, CancellationToken.None);
 
         Assert.False(result.HasError);
         Assert.False(result.Data);
+        Assert.Equal(0, LoggedPhaseSwitchMessages(LogLevel.Warning));
+        Assert.Equal(1, LoggedPhaseSwitchMessages(LogLevel.Information));
     }
 
     [Theory]
-    [InlineData(null)]
-    [InlineData("")]
-    [InlineData("yes")]
-    public async Task AnEmptyOrUnreadablePhaseSwitchValueMeansNotSupported(string? reported)
+    [InlineData(null, false)]
+    [InlineData("", false)]
+    [InlineData(" ", false)]
+    //No boolean is not valid OCPP, so that one is worth a warning.
+    [InlineData("yes", true)]
+    public async Task AnEmptyOrUnreadablePhaseSwitchValueMeansNotSupported(string? reported, bool expectWarning)
     {
         _chargePointValues[PhaseSwitchKey] = reported;
 
@@ -421,7 +427,14 @@ public class OcppChargePointConfigurationServiceTests
 
         Assert.False(result.HasError);
         Assert.False(result.Data);
+        Assert.Equal(expectWarning ? 1 : 0, LoggedPhaseSwitchMessages(LogLevel.Warning));
+        Assert.Equal(expectWarning ? 0 : 1, LoggedPhaseSwitchMessages(LogLevel.Information));
     }
+
+    private int LoggedPhaseSwitchMessages(LogLevel level)
+        => _logger.Invocations.Count(i => i.Method.Name == nameof(ILogger.Log)
+                                          && (LogLevel)i.Arguments[0] == level
+                                          && i.Arguments[2].ToString()!.Contains(PhaseSwitchKey));
 
     [Fact]
     public async Task NoAnswerToThePhaseSwitchKeyIsAnError()

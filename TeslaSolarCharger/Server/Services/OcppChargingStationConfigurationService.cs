@@ -389,6 +389,18 @@ public class OcppChargingStationConfigurationService(ILogger<OcppChargingStation
             return RefuseChargingStation(chargepointId, $"could not read ConnectorSwitch3to1PhaseSupported: {canSwitchPhases.ErrorMessage}");
         }
         existingChargingStation.CanSwitchBetween1And3Phases = canSwitchPhases.Data;
+        if (canSwitchPhases.Data != true)
+        {
+            //The charge point reported phase switching before but does not anymore (e.g. after a firmware update). Leaving
+            //automatic phase switching on would keep sending phase switches it can not handle, and the user could not turn it
+            //off: the toggle is only shown and allowed for charge points that support phase switching.
+            foreach (var connector in existingChargingStation.Connectors.Where(c => c.AutoSwitchBetween1And3PhasesEnabled))
+            {
+                connector.AutoSwitchBetween1And3PhasesEnabled = false;
+                logger.LogWarning("Charge point {chargePointId} does not support phase switching (anymore), automatic phase switching of connector {connectorId} was turned off. A running charge keeps its phases until it is restarted.",
+                    chargepointId, connector.ConnectorId);
+            }
+        }
         await teslaSolarChargerContext.SaveChangesAsync(cancellationToken);
         logger.LogInformation("Charging station {chargePointId} is configured with a meter value sample interval of {interval} seconds.",
             chargepointId, meterValueSampleInterval);
