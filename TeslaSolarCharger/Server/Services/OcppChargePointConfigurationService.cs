@@ -103,8 +103,18 @@ public class OcppChargePointConfigurationService(ILogger<OcppChargePointConfigur
             return new(boolCanSwitchBetweenPhasesValue, null, null);
         }
 
-        logger.LogWarning("Charge point {chargePointId} does not report a valid {key} (value: {value}), treating phase switching as not supported",
-            chargepointId, ConnectorSwitch3To1PhaseSupportedKey, configValue.Data ?? "none");
+        if (string.IsNullOrWhiteSpace(configValue.Data))
+        {
+            //Valid OCPP: the key is optional, so a charge point without phase switching may simply not know it.
+            logger.LogInformation("Charge point {chargePointId} does not report {key}, treating phase switching as not supported",
+                chargepointId, ConnectorSwitch3To1PhaseSupportedKey);
+        }
+        else
+        {
+            //Not valid OCPP (the key is a boolean), so worth a look if the charge point actually can switch phases.
+            logger.LogWarning("Charge point {chargePointId} reports an invalid {key} = {value}, treating phase switching as not supported",
+                chargepointId, ConnectorSwitch3To1PhaseSupportedKey, configValue.Data);
+        }
         return new(false, null, null);
     }
 
