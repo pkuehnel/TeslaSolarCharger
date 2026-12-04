@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -141,13 +142,78 @@ public class AddChargingStationMeterValueSampleIntervalTests : TestBase
         Assert.Null(await StoredStation());
     }
 
-    [Fact]
-    public async Task AnUnreadablePhaseSwitchCapabilityRefusesTheStation()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ThePhaseSwitchCapabilityIsStored(bool canSwitch)
     {
+        //False is also what a charge point gets that does not report the optional key at all (e.g. Easee).
+        _configuration.Setup(c => c.CanSwitchBetween1And3Phases(ChargePointId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Result<bool?>(canSwitch, null, null));
+
+        Assert.Null(await _service.AddChargingStationIfNotExisting(ChargePointId, CancellationToken.None));
+        var station = await StoredStation();
+        Assert.Equal(canSwitch, station!.CanSwitchBetween1And3Phases);
+        Assert.Single(station.Connectors);
+    }
+
+    [Fact]
+    public async Task NoAnswerToThePhaseSwitchKeyRefusesTheStation()
+    {
+        //Only a charge point that does not answer is refused; a missing key means "not supported".
         _configuration.Setup(c => c.CanSwitchBetween1And3Phases(ChargePointId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new Result<bool?>(null, "no answer", null));
 
         Assert.Contains("ConnectorSwitch3to1PhaseSupported", await _service.AddChargingStationIfNotExisting(ChargePointId, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task AnEaseeIsConfiguredAndAdded()
+    {
+        //Replays the log of issue #2970: the charge point reports interval 0, only accepts 30 s, accepts every other key
+        //and does not know ConnectorSwitch3to1PhaseSupported.
+        var reported = new Dictionary<string, string>
+        {
+            ["MeterValueSampleInterval"] = "0",
+            ["ClockAlignedDataInterval"] = "0",
+            ["MeterValuesSampledData"] = "Current.Import,Current.Offered,Energy.Active.Import.Register,Power.Active.Import,Temperature,Voltage",
+            ["MeterValuesAlignedData"] = "Current.Import,Current.Offered,Energy.Active.Import.Register,Power.Active.Import,Temperature,Voltage",
+            ["NumberOfConnectors"] = "1",
+        };
+        var connection = new Mock<IOcppWebSocketConnectionHandlingService>();
+        connection.Setup(c => c.SendRequestAsync<GetConfigurationResponse>(ChargePointId, "GetConfiguration", It.IsAny<object>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, string _, object request, CancellationToken _) =>
+            {
+                var key = ((GetConfigurationRequest)request).Key!.Single();
+                return reported.TryGetValue(key, out var value)
+                    ? new GetConfigurationResponse { ConfigurationKey = new List<KeyValue> { new() { Key = key, Value = value, }, }, }
+                    : new GetConfigurationResponse { ConfigurationKey = new List<KeyValue>(), UnknownKey = new List<string> { key, }, };
+            });
+        connection.Setup(c => c.SendRequestAsync<ChangeConfigurationResponse>(ChargePointId, "ChangeConfiguration", It.IsAny<object>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, string _, object request, CancellationToken _) =>
+            {
+                var change = (ChangeConfigurationRequest)request;
+                var rejected = change.Key == "MeterValueSampleInterval" && int.Parse(change.Value) < 30;
+                return new ChangeConfigurationResponse { Status = rejected ? ConfigurationStatus.Rejected : ConfigurationStatus.Accepted, };
+            });
+        var configurationWrapper = new Mock<IConfigurationWrapper>();
+        configurationWrapper.Setup(w => w.OcppMaxMeterValueIntervalSeconds()).Returns(60);
+        configurationWrapper.Setup(w => w.IsFirstRun()).Returns(true);
+        var chargePointConfiguration = new OcppChargePointConfigurationService(Moq.Mock.Of<ILogger<OcppChargePointConfigurationService>>(),
+            connection.Object, configurationWrapper.Object);
+        var settings = new Mock<ISettings>();
+        settings.Setup(s => s.OcppConnectorStates).Returns(new ConcurrentDictionary<int, DtoOcppConnectorState>());
+        var service = new OcppChargingStationConfigurationService(Moq.Mock.Of<ILogger<OcppChargingStationConfigurationService>>(), Context,
+            chargePointConfiguration, configurationWrapper.Object, Moq.Mock.Of<ISetupStateService>(), settings.Object);
+
+        var error = await service.AddChargingStationIfNotExisting(ChargePointId, CancellationToken.None);
+
+        Assert.Null(error);
+        var station = await StoredStation();
+        Assert.NotNull(station);
+        Assert.Equal(30, station.MeterValueSampleIntervalSeconds);
+        Assert.False(station.CanSwitchBetween1And3Phases);
+        Assert.Single(station.Connectors);
     }
 
     [Fact]
