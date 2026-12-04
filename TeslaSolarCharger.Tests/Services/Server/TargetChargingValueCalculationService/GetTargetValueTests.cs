@@ -349,6 +349,136 @@ public class GetTargetValueTests : TestBase
         Assert.Equal(expectedPhases, result.TargetPhases);
     }
 
+    private static ConstraintValues CreateChargingAutoConstraintValues(int minPhases, int maxPhases, bool? phaseSwitchingEnabled)
+    {
+        return new ConstraintValues
+        {
+            MaxCurrent = 16,
+            MinCurrent = 6,
+            ChargeMode = ChargeModeV2.Auto,
+            Soc = 50,
+            MaxSoc = 80,
+            IsCharging = true,
+            MinPhases = minPhases,
+            MaxPhases = maxPhases,
+            PhaseSwitchingEnabled = phaseSwitchingEnabled,
+            PhaseIncreaseAllowed = phaseSwitchingEnabled == true,
+            PhaseReductionAllowed = phaseSwitchingEnabled == true,
+        };
+    }
+
+    private static DtoLoadPointOverview CreateChargingLoadPoint(int? measuredPhases, bool manageChargingPowerByCar)
+    {
+        return new DtoLoadPointOverview
+        {
+            IsPluggedIn = true,
+            IsHome = true,
+            CarId = 1,
+            ChargingConnectorId = 1,
+            ActualPhases = measuredPhases,
+            EstimatedVoltageWhileCharging = 230,
+            ManageChargingPowerByCar = manageChargingPowerByCar,
+        };
+    }
+
+    // Car managed Tesla on a fixed three phase connector measured during phase by phase ramp up (2 of 3 phases)
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void GetTargetValue_CarManagedLoadPointWithRampingPhases_DoesNotStopCharging(bool ignoreTimers)
+    {
+        var sut = Mock.Create<TeslaSolarCharger.Server.Services.TargetChargingValueCalculationService>();
+        var constraintValues = CreateChargingAutoConstraintValues(3, 3, false);
+        var loadPoint = CreateChargingLoadPoint(2, true);
+        SetupOcppConnectorState(1, new DtoOcppConnectorState());
+
+        var result = sut.GetTargetValue(constraintValues, loadPoint, 11040, ignoreTimers, CurrentFakeDate);
+
+        Assert.NotNull(result);
+        Assert.False(result.StopCharging);
+        Assert.Equal(16m, result.TargetCurrent);
+        Assert.Null(result.TargetPhases);
+    }
+
+    // One phase car on a three phase connector without phase switching: measured phases stay relevant for the current
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void GetTargetValue_OnePhaseCarOnFixedThreePhaseConnector_UsesMeasuredPhasesWithoutStopping(bool ignoreTimers)
+    {
+        var sut = Mock.Create<TeslaSolarCharger.Server.Services.TargetChargingValueCalculationService>();
+        var constraintValues = CreateChargingAutoConstraintValues(3, 3, false);
+        var loadPoint = CreateChargingLoadPoint(1, false);
+        SetupOcppConnectorState(1, new DtoOcppConnectorState());
+
+        var result = sut.GetTargetValue(constraintValues, loadPoint, 2300, ignoreTimers, CurrentFakeDate);
+
+        Assert.NotNull(result);
+        Assert.False(result.StopCharging);
+        Assert.Equal(10m, result.TargetCurrent!.Value, 2);
+        Assert.Null(result.TargetPhases);
+    }
+
+    // Phase switching connector set to three phases: measured 2 phases (ramp up or two phase car) must not stop charging
+    [Theory]
+    [InlineData(2, true)]
+    [InlineData(2, false)]
+    [InlineData(3, true)]
+    [InlineData(null, false)]
+    public void GetTargetValue_PhaseSwitchingConnectorSetToThreePhases_UsesLastSetPhasesInsteadOfMeasured(int? measuredPhases, bool ignoreTimers)
+    {
+        var sut = Mock.Create<TeslaSolarCharger.Server.Services.TargetChargingValueCalculationService>();
+        var constraintValues = CreateChargingAutoConstraintValues(1, 3, true);
+        var loadPoint = CreateChargingLoadPoint(measuredPhases, false);
+        SetupOcppConnectorState(1, new DtoOcppConnectorState { LastSetPhases = new(CurrentFakeDate, 3), });
+
+        // 6900W on three phases are 10A, on two phases they would be 15A
+        var result = sut.GetTargetValue(constraintValues, loadPoint, 6900, ignoreTimers, CurrentFakeDate);
+
+        Assert.NotNull(result);
+        Assert.False(result.StopCharging);
+        Assert.Equal(10m, result.TargetCurrent!.Value, 2);
+        Assert.Equal(3, result.TargetPhases);
+    }
+
+    [Theory]
+    // Set to one phase with too much power for one phase: stop to switch to three phases
+    [InlineData(1, 8000, true)]
+    // Set to three phases with too little power for three phases: stop to switch to one phase
+    [InlineData(3, 1000, true)]
+    // Set to three phases with enough power: keep charging
+    [InlineData(3, 8000, false)]
+    public void GetTargetValue_PhaseSwitchingConnector_StillStopsToSwitchPhasesWhenNeeded(int lastSetPhases, int powerToSet, bool expectedStop)
+    {
+        var sut = Mock.Create<TeslaSolarCharger.Server.Services.TargetChargingValueCalculationService>();
+        var constraintValues = CreateChargingAutoConstraintValues(1, 3, true);
+        var loadPoint = CreateChargingLoadPoint(lastSetPhases, false);
+        SetupOcppConnectorState(1, new DtoOcppConnectorState { LastSetPhases = new(CurrentFakeDate, lastSetPhases), });
+
+        var result = sut.GetTargetValue(constraintValues, loadPoint, powerToSet, false, CurrentFakeDate);
+
+        Assert.NotNull(result);
+        Assert.Equal(expectedStop, result.StopCharging);
+    }
+
+    [Fact]
+    public void GetTargetValue_PhaseSwitchingConnectorWithUnknownLastSetPhases_StartsWithMaxPhases()
+    {
+        var sut = Mock.Create<TeslaSolarCharger.Server.Services.TargetChargingValueCalculationService>();
+        var constraintValues = CreateChargingAutoConstraintValues(1, 3, true);
+        constraintValues.IsCharging = false;
+        constraintValues.ChargeStartAllowed = true;
+        var loadPoint = CreateChargingLoadPoint(null, false);
+        SetupOcppConnectorState(1, new DtoOcppConnectorState());
+
+        var result = sut.GetTargetValue(constraintValues, loadPoint, 6900, false, CurrentFakeDate);
+
+        Assert.NotNull(result);
+        Assert.True(result.StartCharging);
+        Assert.Equal(3, result.TargetPhases);
+        Assert.Equal(10m, result.TargetCurrent!.Value, 2);
+    }
+
     [Fact]
     public void GetTargetValue_UseCarToManageChargingSpeed_ReturnsValidResult()
     {
