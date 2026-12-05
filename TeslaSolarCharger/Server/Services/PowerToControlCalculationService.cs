@@ -2,6 +2,8 @@
 using TeslaSolarCharger.Server.Dtos.ChargingServiceV2;
 using TeslaSolarCharger.Server.Helper.Contracts;
 using TeslaSolarCharger.Server.Services.Contracts;
+using TeslaSolarCharger.Server.Services.SolarValueGathering.Contracts;
+using TeslaSolarCharger.Shared.Enums;
 using TeslaSolarCharger.Shared.Contracts;
 using TeslaSolarCharger.Shared.Dtos.Contracts;
 using TeslaSolarCharger.Shared.Dtos.Home;
@@ -18,13 +20,17 @@ public class PowerToControlCalculationService : IPowerToControlCalculationServic
     private readonly IConfigurationWrapper _configurationWrapper;
     private readonly IConstants _constants;
     private readonly INotChargingWithExpectedPowerReasonHelper _notChargingWithExpectedPowerReasonHelper;
+    private readonly IDateTimeProvider _dateTimeProvider;
+    private readonly IGenericValueService _genericValueService;
 
     public PowerToControlCalculationService(ILogger<PowerToControlCalculationService> logger,
         ITeslaSolarChargerContext context,
         ISettings settings,
         IConfigurationWrapper configurationWrapper,
         IConstants constants,
-        INotChargingWithExpectedPowerReasonHelper notChargingWithExpectedPowerReasonHelper)
+        INotChargingWithExpectedPowerReasonHelper notChargingWithExpectedPowerReasonHelper,
+        IDateTimeProvider dateTimeProvider,
+        IGenericValueService genericValueService)
     {
         _logger = logger;
         _context = context;
@@ -32,6 +38,8 @@ public class PowerToControlCalculationService : IPowerToControlCalculationServic
         _configurationWrapper = configurationWrapper;
         _constants = constants;
         _notChargingWithExpectedPowerReasonHelper = notChargingWithExpectedPowerReasonHelper;
+        _dateTimeProvider = dateTimeProvider;
+        _genericValueService = genericValueService;
     }
 
     public int CalculatePowerToControl(List<DtoLoadPointWithCurrentChargingValues> chargingLoadPoints)
@@ -46,6 +54,14 @@ public class PowerToControlCalculationService : IPowerToControlCalculationServic
         if (availablePowerSources.InverterPowerAvailable || availablePowerSources.GridPowerAvailable || availablePowerSources.HomeBatteryPowerAvailable)
         {
             var pvValuesAge = _settings.LastPvValueUpdate;
+            //The fallback below hands the cars their own charging power. That bridges a few seconds until fresh values
+            //arrive, but with values that stopped updating it would keep the cars charging forever.
+            if (AreSolarValuesTooOld(_dateTimeProvider.DateTimeOffSetUtcNow() - pvValuesAge))
+            {
+                _logger.LogWarning("Use 0W as power to control as solar values are too old {pvValuesAge}", pvValuesAge);
+                _notChargingWithExpectedPowerReasonHelper.AddGenericReason(new(TranslationKeys.NotChargingReasonSolarValuesTooOld));
+                return 0;
+            }
             foreach (var chargingLoadPoint in chargingLoadPoints)
             {
                 if (HasTooLateChanges(chargingLoadPoint, pvValuesAge, pvValuesAge))
@@ -87,6 +103,18 @@ public class PowerToControlCalculationService : IPowerToControlCalculationServic
             overage = AddHomeBatteryStateToPowerCalculation(overage, _notChargingWithExpectedPowerReasonHelper);
         }
         return overage + currentChargingPower;
+    }
+
+    /// <summary>
+    /// The solar values are too old when they were not updated for three runs while at least one device is configured.
+    /// Every configured device (REST, Modbus, MQTT and templates) is in the value registry, the fake device is not configured.
+    /// </summary>
+    public bool AreSolarValuesTooOld(TimeSpan pvValueUpdateAge)
+    {
+        return pvValueUpdateAge > _configurationWrapper.PvValueJobUpdateIntervall() * 3
+               && _genericValueService
+                   .GetAllByPredicate(v => v.SourceValueKey.ConfigurationType != ConfigurationType.FakeSolarValue)
+                   .Count > 0;
     }
 
     public bool HasTooLateChanges(DtoLoadPointWithCurrentChargingValues chargingLoadPoint, DateTimeOffset earliestAmpChange,

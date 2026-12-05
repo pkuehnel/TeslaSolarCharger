@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using TeslaSolarCharger.Shared.Attributes;
+using TeslaSolarCharger.Shared.Helper;
 
 namespace TeslaSolarCharger.Shared.Dtos.BaseConfiguration;
 
@@ -110,9 +111,6 @@ public class BaseConfigurationBase
     public bool ForceFullHomeBatteryBySunset { get; set; } = true;
     [Postfix("%")]
     [AllowNegativeValues]
-    public int? HoldHomeBatteryChargeSocBuffer { get; set; }
-    [Postfix("%")]
-    [AllowNegativeValues]
     public int? ChargeHomeBatterySocBuffer { get; set; }
     public bool GridPriceBasedHomeBatteryControl { get; set; }
     public decimal HomeBatteryUsageCostsPerKwh { get; set; } = 0.05M;
@@ -145,12 +143,30 @@ public class BaseConfigurationBase
     /// logs get very large.
     /// </summary>
     public bool UseBleDebug { get; set; }
+
+    /// <summary>
+    /// Keep the file log level selected on the support page across restarts. Nullable on purpose: null means the user
+    /// never decided, so the default (<see cref="ConfigurationDefaults.PersistFileLogLevel"/>) can be changed in a
+    /// future release without overwriting an explicit user decision.
+    /// </summary>
+    public bool? PersistFileLogLevel { get; set; }
+
+    /// <summary>
+    /// The file log level applied at startup while <see cref="PersistFileLogLevel"/> is true. Owned by the server: it
+    /// is set from the running file log level whenever the server saves the base configuration, so a value sent by the
+    /// client is never stored.
+    /// </summary>
+    public string? PersistedFileLogLevel { get; set; }
     //Nullable on purpose: null means the user never decided, so the default
     //(ConfigurationDefaults.BleDataRefreshIntervalSeconds) can be changed in a future release without overwriting an
     //explicit user choice.
     [Range(1, int.MaxValue)]
     [Postfix("s")]
     public int? BleDataRefreshIntervalSeconds { get; set; }
+    //Nullable on purpose, see BleDataRefreshIntervalSeconds (default ConfigurationDefaults.OcppMaxMeterValueIntervalSeconds).
+    [Range(OcppMeterValueIntervalHelper.MinMaxMeterValueIntervalSeconds, OcppMeterValueIntervalHelper.MaxMaxMeterValueIntervalSeconds)]
+    [Postfix("s")]
+    public int? OcppMaxMeterValueIntervalSeconds { get; set; }
     //Nullable on purpose, see BleDataRefreshIntervalSeconds. 0 disables the BLE sleep window.
     [Range(0, int.MaxValue)]
     [Postfix("min")]

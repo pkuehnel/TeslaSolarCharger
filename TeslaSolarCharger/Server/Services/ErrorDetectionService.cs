@@ -24,7 +24,8 @@ public class ErrorDetectionService(ILogger<ErrorDetectionService> logger,
     IFleetTelemetryWebSocketService fleetTelemetryWebSocketService,
     IBackendApiService backendApiService,
     IFleetApiRateLimitService fleetApiRateLimitService,
-    IGenericValueService genericValueService) : IErrorDetectionService
+    IGenericValueService genericValueService,
+    IPowerToControlCalculationService powerToControlCalculationService) : IErrorDetectionService
 {
     public async Task DetectErrors()
     {
@@ -50,7 +51,8 @@ public class ErrorDetectionService(ILogger<ErrorDetectionService> logger,
 
         var pvValueUpdateAge = dateTimeProvider.DateTimeOffSetUtcNow() - settings.LastPvValueUpdate;
         await AddOrRemoveErrors(activeErrors, issueKeys.SolarValuesNotAvailable, "Solar values are not available",
-            $"Solar values are {pvValueUpdateAge} old. It looks like there is something wrong when trying to get the solar values.", AreSolarValuesTooOld(pvValueUpdateAge)).ConfigureAwait(false);
+            $"Solar values are {pvValueUpdateAge} old. It looks like there is something wrong when trying to get the solar values.", powerToControlCalculationService.AreSolarValuesTooOld(pvValueUpdateAge)).ConfigureAwait(false);
+        await DetectSolarDevicesWithoutValues(activeErrors).ConfigureAwait(false);
 
         var backendTokenState = await tokenHelper.GetBackendTokenState(true);
         var backendTokenUpToDate = backendTokenState == TokenState.UpToDate;
@@ -158,15 +160,39 @@ public class ErrorDetectionService(ILogger<ErrorDetectionService> logger,
     }
 
     /// <summary>
-    /// The solar values are too old when they were not updated for three runs while at least one device is configured.
-    /// Every configured device (REST, Modbus, MQTT and templates) is in the value registry, the fake device is not configured.
+    /// Longer than any night, so an inverter that switches off at night is not reported, one that is broken (or
+    /// snowed in for days) is.
     /// </summary>
-    internal bool AreSolarValuesTooOld(TimeSpan pvValueUpdateAge)
+    internal static readonly TimeSpan SolarDeviceWithoutValuesDelay = TimeSpan.FromHours(24);
+
+    /// <summary>
+    /// Reports every device that failed to deliver values for longer than <see cref="SolarDeviceWithoutValuesDelay"/>.
+    /// This is the only report for a device that only delivers production, as its failure does not make the solar
+    /// values too old.
+    /// </summary>
+    internal async Task DetectSolarDevicesWithoutValues(List<LoggedError> activeErrors)
     {
-        return pvValueUpdateAge > configurationWrapper.PvValueJobUpdateIntervall() * 3
-               && genericValueService
-                   .GetAllByPredicate(v => v.SourceValueKey.ConfigurationType != ConfigurationType.FakeSolarValue)
-                   .Count > 0;
+        var failingBefore = dateTimeProvider.DateTimeOffSetUtcNow() - SolarDeviceWithoutValuesDelay;
+        var failingDevices = genericValueService
+            .GetAllByPredicate(v => v.SourceValueKey.ConfigurationType != ConfigurationType.FakeSolarValue
+                                    && v.HasErrorSince < failingBefore);
+        const string headline = "Solar device delivers no values";
+        var activeIssueKeys = new HashSet<string>();
+        foreach (var device in failingDevices)
+        {
+            var issueKey = issueKeys.SolarDeviceWithoutValues + device.SourceValueKey.ConfigurationType + device.SourceValueKey.SourceId;
+            activeIssueKeys.Add(issueKey);
+            await AddOrRemoveErrors(activeErrors, issueKey, headline,
+                $"The {device.SourceValueKey.ConfigurationType} device with ID {device.SourceValueKey.SourceId} did not deliver values since {device.HasErrorSince:u}. Error: <code>{device.ErrorMessage}</code>",
+                true).ConfigureAwait(false);
+        }
+        foreach (var resolvedError in activeErrors
+                     .Where(e => e.IssueKey.StartsWith(issueKeys.SolarDeviceWithoutValues) && !activeIssueKeys.Contains(e.IssueKey))
+                     .ToList())
+        {
+            await AddOrRemoveErrors(activeErrors, resolvedError.IssueKey, resolvedError.Headline, resolvedError.Message, false)
+                .ConfigureAwait(false);
+        }
     }
 
     private async Task DetectTokenStateIssues(List<LoggedError> activeErrors)

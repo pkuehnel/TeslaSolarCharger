@@ -33,9 +33,6 @@ public class ShouldSkipPowerUpdatesDueToTooRecentAmpChangesOrPluginTests : TestB
         _outputHelper.WriteLine($"Running scenario: {scenarioDescription}");
 
         // Arrange
-        var configMock = Mock.Mock<IConfigurationWrapper>();
-        configMock.Setup(c => c.SkipPowerChangesOnLastAdjustmentNewerThan()).Returns(skipWindow);
-
         var powerCalcMock = Mock.Mock<IPowerToControlCalculationService>();
 
         var currentDate = CurrentFakeDate;
@@ -55,7 +52,7 @@ public class ShouldSkipPowerUpdatesDueToTooRecentAmpChangesOrPluginTests : TestB
         var service = Mock.Create<TeslaSolarCharger.Server.Services.ChargingServiceV2>();
 
         // Act
-        var result = service.ShouldSkipPowerUpdatesDueToTooRecentAmpChangesOrPlugin(loadPoints, currentDate);
+        var result = service.ShouldSkipPowerUpdatesDueToTooRecentAmpChangesOrPlugin(loadPoints, currentDate, skipWindow);
 
         // Assert
         Assert.Equal(expectedResult, result);
