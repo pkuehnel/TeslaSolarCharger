@@ -316,73 +316,82 @@ public class TargetChargingValueCalculationService : ITargetChargingValueCalcula
                 return null;
             }
             var lastSetPhases = ocppValues?.LastSetPhases.Value;
-            var phasesToUse = loadpoint.ActualPhases ?? lastSetPhases ?? constraintValues.MaxPhases.Value;
+            var canSwitchPhases = constraintValues.PhaseSwitchingEnabled == true && !loadpoint.ManageChargingPowerByCar;
+            //While a car ramps up phase by phase the measured phase count is too low, so phase switching decisions use the phases TSC set
+            var phasesToUse = canSwitchPhases
+                ? lastSetPhases ?? constraintValues.MaxPhases.Value
+                : loadpoint.ActualPhases ?? lastSetPhases ?? constraintValues.MaxPhases.Value;
             var currentToSet = powerToSet * (1m / (loadpoint.EstimatedVoltageWhileCharging.Value * phasesToUse));
-            // should reduce phases and is allowed
-            if ((currentToSet < constraintValues.MinCurrent)
-                 && (phasesToUse != constraintValues.MinPhases.Value)
-                 && ((constraintValues.PhaseReductionAllowed == true)
-                     || ignoreTimers
-                     || constraintValues.IsCharging != true))
+            //Stopping to switch phases is useless if phases can not be switched
+            if (canSwitchPhases)
             {
-                if (constraintValues.IsCharging == true)
+                // should reduce phases and is allowed
+                if ((currentToSet < constraintValues.MinCurrent)
+                    && (phasesToUse != constraintValues.MinPhases.Value)
+                    && ((constraintValues.PhaseReductionAllowed == true)
+                        || ignoreTimers
+                        || constraintValues.IsCharging != true))
                 {
-                    _logger.LogTrace("Stopping charging to allow phase reduction for loadpoint {@loadpoint}", loadpoint);
-                    _notChargingWithExpectedPowerReasonHelper.AddLoadPointSpecificReason(loadpoint.CarId, loadpoint.ChargingConnectorId,
-                        new NotChargingWithExpectedPowerReasonTemplate(TranslationKeys.NotChargingReasonWaitingPhaseSwitchCooldown)
-                        {
-                            ReasonEndTime = currentDate + constraintValues.PhaseSwitchCoolDownTime + _configurationWrapper.ChargingValueJobUpdateIntervall(),
-                        });
-                    return new() { StopCharging = true, };
-                }
-                phasesToUse = 1;
-            }
-            // should reduce phases but is not allowed
-            else if ((currentToSet < constraintValues.MinCurrent)
-                     && (phasesToUse != constraintValues.MinPhases.Value)
-                     && (constraintValues.PhaseReductionAllowed != true)
-                     && (!ignoreTimers)
-                     && (constraintValues.IsCharging == true)
-                     && (constraintValues.ChargeStopAllowedAt == default))
-            {
-                _logger.LogTrace("Loadpoint {@loadpoint} is not charging with expected power as it should reduce phases but is not allowed to do so.", loadpoint);
-                _notChargingWithExpectedPowerReasonHelper.AddLoadPointSpecificReason(loadpoint.CarId, loadpoint.ChargingConnectorId,
-                    new NotChargingWithExpectedPowerReasonTemplate(TranslationKeys.NotChargingReasonWaitingPhaseReduction)
+                    if (constraintValues.IsCharging == true)
                     {
-                        ReasonEndTime = constraintValues.PhaseReductionAllowedAt + _configurationWrapper.ChargingValueJobUpdateIntervall(),
-                    });
-            }
-            // should increase phases and is allowed
-            else if ((currentToSet > constraintValues.MaxCurrent)
-                       && (phasesToUse != constraintValues.MaxPhases.Value)
-                        && ((constraintValues.PhaseIncreaseAllowed == true)
-                           || ignoreTimers
-                           || constraintValues.IsCharging != true))
-            {
-                if (constraintValues.IsCharging == true)
+                        _logger.LogTrace("Stopping charging to allow phase reduction for loadpoint {@loadpoint}", loadpoint);
+                        _notChargingWithExpectedPowerReasonHelper.AddLoadPointSpecificReason(loadpoint.CarId, loadpoint.ChargingConnectorId,
+                            new NotChargingWithExpectedPowerReasonTemplate(TranslationKeys.NotChargingReasonWaitingPhaseSwitchCooldown)
+                            {
+                                ReasonEndTime = currentDate + constraintValues.PhaseSwitchCoolDownTime + _configurationWrapper.ChargingValueJobUpdateIntervall(),
+                            });
+                        return new() { StopCharging = true, };
+                    }
+                    phasesToUse = 1;
+                }
+                // should reduce phases but is not allowed
+                else if ((currentToSet < constraintValues.MinCurrent)
+                         && (phasesToUse != constraintValues.MinPhases.Value)
+                         && (constraintValues.PhaseReductionAllowed != true)
+                         && (!ignoreTimers)
+                         && (constraintValues.IsCharging == true)
+                         && (constraintValues.ChargeStopAllowedAt == default))
                 {
-                    _logger.LogTrace("Stopping charging to allow phase increase for loadpoint {@loadpoint}", loadpoint);
+                    _logger.LogTrace("Loadpoint {@loadpoint} is not charging with expected power as it should reduce phases but is not allowed to do so.", loadpoint);
                     _notChargingWithExpectedPowerReasonHelper.AddLoadPointSpecificReason(loadpoint.CarId, loadpoint.ChargingConnectorId,
-                        new NotChargingWithExpectedPowerReasonTemplate(TranslationKeys.NotChargingReasonWaitingPhaseSwitchCooldown)
+                        new NotChargingWithExpectedPowerReasonTemplate(TranslationKeys.NotChargingReasonWaitingPhaseReduction)
                         {
-                            ReasonEndTime = currentDate + constraintValues.PhaseSwitchCoolDownTime + _configurationWrapper.ChargingValueJobUpdateIntervall(),
+                            ReasonEndTime = constraintValues.PhaseReductionAllowedAt + _configurationWrapper.ChargingValueJobUpdateIntervall(),
                         });
-                    return new() { StopCharging = true, };
                 }
-                phasesToUse = 3;
-            }
-            else if ((currentToSet > constraintValues.MaxCurrent)
-                     && (phasesToUse != constraintValues.MaxPhases.Value)
-                     && (constraintValues.PhaseIncreaseAllowed != true)
-                     && (!ignoreTimers)
-                     && (constraintValues.IsCharging == true))
-            {
-                _logger.LogTrace("Loadpoint {@loadpoint} is not charging with expected power as it should increase phases but is not allowed to do so.", loadpoint);
-                _notChargingWithExpectedPowerReasonHelper.AddLoadPointSpecificReason(loadpoint.CarId, loadpoint.ChargingConnectorId,
-                    new NotChargingWithExpectedPowerReasonTemplate(TranslationKeys.NotChargingReasonWaitingPhaseIncrease)
+                // should increase phases and is allowed
+                else if ((currentToSet > constraintValues.MaxCurrent)
+                         && (phasesToUse != constraintValues.MaxPhases.Value)
+                         && ((constraintValues.PhaseIncreaseAllowed == true)
+                             || ignoreTimers
+                             || constraintValues.IsCharging != true))
+                {
+                    if (constraintValues.IsCharging == true)
                     {
-                        ReasonEndTime = constraintValues.PhaseIncreaseAllowedAt + _configurationWrapper.ChargingValueJobUpdateIntervall(),
-                    });
+                        _logger.LogTrace("Stopping charging to allow phase increase for loadpoint {@loadpoint}", loadpoint);
+                        _notChargingWithExpectedPowerReasonHelper.AddLoadPointSpecificReason(loadpoint.CarId, loadpoint.ChargingConnectorId,
+                            new NotChargingWithExpectedPowerReasonTemplate(TranslationKeys.NotChargingReasonWaitingPhaseSwitchCooldown)
+                            {
+                                ReasonEndTime = currentDate + constraintValues.PhaseSwitchCoolDownTime + _configurationWrapper.ChargingValueJobUpdateIntervall(),
+                            });
+                        return new() { StopCharging = true, };
+                    }
+                    phasesToUse = 3;
+                }
+                // should increase phases but is not allowed
+                else if ((currentToSet > constraintValues.MaxCurrent)
+                         && (phasesToUse != constraintValues.MaxPhases.Value)
+                         && (constraintValues.PhaseIncreaseAllowed != true)
+                         && (!ignoreTimers)
+                         && (constraintValues.IsCharging == true))
+                {
+                    _logger.LogTrace("Loadpoint {@loadpoint} is not charging with expected power as it should increase phases but is not allowed to do so.", loadpoint);
+                    _notChargingWithExpectedPowerReasonHelper.AddLoadPointSpecificReason(loadpoint.CarId, loadpoint.ChargingConnectorId,
+                        new NotChargingWithExpectedPowerReasonTemplate(TranslationKeys.NotChargingReasonWaitingPhaseIncrease)
+                        {
+                            ReasonEndTime = constraintValues.PhaseIncreaseAllowedAt + _configurationWrapper.ChargingValueJobUpdateIntervall(),
+                        });
+                }
             }
             //recalculate current to set based on phases to use
             currentToSet = powerToSet * (1m / (loadpoint.EstimatedVoltageWhileCharging.Value * phasesToUse));
