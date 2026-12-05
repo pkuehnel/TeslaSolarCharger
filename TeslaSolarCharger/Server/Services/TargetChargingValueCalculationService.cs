@@ -317,9 +317,12 @@ public class TargetChargingValueCalculationService : ITargetChargingValueCalcula
             }
             var lastSetPhases = ocppValues?.LastSetPhases.Value;
             var canSwitchPhases = constraintValues.PhaseSwitchingEnabled == true && !loadpoint.ManageChargingPowerByCar;
-            //While a car ramps up phase by phase the measured phase count is too low, so phase switching decisions use the phases TSC set
+            //While a car ramps up phase by phase the measured phase count is too low, so phase switching decisions use the phases TSC set.
+            //After a restart TSC does not know the phases it set, so the measured phases are used instead of switching phases mid-charge.
+            //Limited to the phases the car can use as e.g. a two phase car would otherwise never reach the three phases TSC set.
             var phasesToUse = canSwitchPhases
-                ? lastSetPhases ?? constraintValues.MaxPhases.Value
+                ? Math.Max(Math.Min(lastSetPhases ?? loadpoint.ActualPhases ?? constraintValues.MaxPhases.Value, constraintValues.MaxPhases.Value),
+                    constraintValues.MinPhases.Value)
                 : loadpoint.ActualPhases ?? lastSetPhases ?? constraintValues.MaxPhases.Value;
             var currentToSet = powerToSet * (1m / (loadpoint.EstimatedVoltageWhileCharging.Value * phasesToUse));
             //Stopping to switch phases is useless if phases can not be switched
@@ -342,7 +345,7 @@ public class TargetChargingValueCalculationService : ITargetChargingValueCalcula
                             });
                         return new() { StopCharging = true, };
                     }
-                    phasesToUse = 1;
+                    phasesToUse = constraintValues.MinPhases.Value;
                 }
                 // should reduce phases but is not allowed
                 else if ((currentToSet < constraintValues.MinCurrent)
@@ -376,7 +379,7 @@ public class TargetChargingValueCalculationService : ITargetChargingValueCalcula
                             });
                         return new() { StopCharging = true, };
                     }
-                    phasesToUse = 3;
+                    phasesToUse = constraintValues.MaxPhases.Value;
                 }
                 // should increase phases but is not allowed
                 else if ((currentToSet > constraintValues.MaxCurrent)
