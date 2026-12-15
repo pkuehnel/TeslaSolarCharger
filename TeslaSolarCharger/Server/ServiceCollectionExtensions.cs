@@ -131,6 +131,8 @@ public static class ServiceCollectionExtensions
             .AddTransient<IPossibleIssues, PossibleIssues>()
             .AddTransient<IChargingCostService, ChargingCostService>()
             .AddTransient<ICoreService, CoreService>()
+            .AddSingleton<IStartupService, StartupService>()
+            .AddTransient<IStartupRoutine, StartupRoutine>()
             .AddTransient<INewVersionCheckService, NewVersionCheckService>()
             .AddTransient<INodePatternTypeHelper, NodePatternTypeHelper>()
             .AddSingleton<IIssueKeys, IssueKeys>()
