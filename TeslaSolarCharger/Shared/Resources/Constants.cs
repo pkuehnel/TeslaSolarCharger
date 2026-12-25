@@ -29,6 +29,9 @@ public class Constants : IConstants
     public TimeSpan MaxTokenRequestWaitTime => TimeSpan.FromMinutes(5);
     public TimeSpan MinTokenRestLifetime => TimeSpan.FromMinutes(2);
     public int MaxTokenUnauthorizedCount => 5;
+    //Gives kestrel time to start properly
+    public TimeSpan StartupDelay => TimeSpan.FromSeconds(10);
+    public TimeSpan StartupRetryInterval => TimeSpan.FromMinutes(10);
     public int ChargingDetailsAddTriggerEveryXSeconds => 11;
     //Must NOT be derived from ChargingDetailsAddTriggerEveryXSeconds: charging energy is recalculated from historic
     //meter values, which were logged with the interval that was configured back then (59 seconds before v2.40.0).
