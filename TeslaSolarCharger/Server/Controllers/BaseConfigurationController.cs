@@ -1,5 +1,6 @@
 ﻿using Microsoft.AspNetCore.Mvc;
 using TeslaSolarCharger.Server.Contracts;
+using TeslaSolarCharger.Server.Services.Contracts;
 using TeslaSolarCharger.Shared.Contracts;
 using TeslaSolarCharger.Shared.Dtos;
 using TeslaSolarCharger.Shared.Dtos.BaseConfiguration;
@@ -9,11 +10,18 @@ namespace TeslaSolarCharger.Server.Controllers
 {
     public class BaseConfigurationController(
         IBaseConfigurationService service,
-        IConfigurationWrapper configurationWrapper)
+        IConfigurationWrapper configurationWrapper,
+        IOcppChargingStationConfigurationService ocppChargingStationConfigurationService)
         : ApiBaseController
     {
         [HttpGet]
-        public Task<DtoBaseConfiguration> GetBaseConfiguration() => configurationWrapper.GetBaseConfigurationAsync();
+        public async Task<DtoBaseConfiguration> GetBaseConfiguration()
+        {
+            var baseConfiguration = await configurationWrapper.GetBaseConfigurationAsync().ConfigureAwait(false);
+            //Lets the validation explain which charging station requires a longer time between power changes.
+            baseConfiguration.SlowestChargingStation = await ocppChargingStationConfigurationService.GetSlowestChargingStation().ConfigureAwait(false);
+            return baseConfiguration;
+        }
 
         [HttpGet]
         public DtoDynamicMinSocSettings GetDynamicMinSocSettings()

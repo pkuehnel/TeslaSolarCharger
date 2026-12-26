@@ -30,6 +30,14 @@ public class BaseConfigurationBasePropertyLocalization : PropertyLocalizationReg
                 "Leistungsänderungen überspringen, wenn die letzte Anpassung neuer als Sekunden ist",
                 "Seien Sie vorsichtig bei Werten unter 25 Sekunden, da Fahrzeuge oder Ladestationen möglicherweise Zeit benötigen, um die Leistung anzupassen."));
 
+        Register(x => x.OcppMaxMeterValueIntervalSeconds,
+            new PropertyLocalizationTranslation(LanguageCodes.English,
+                "Max. OCPP meter value interval",
+                "OCPP charging stations are asked to send meter values every 5 seconds. If a charging station rejects that, the interval is raised in 5 second steps up to this value. This is also the interval of the clock aligned meter values. Power changes wait at least 3 times the interval of the slowest charging station (at least 15 s with managed OCPP charging stations). Changes take effect when the charging stations reconnect. Leave empty for the default (60 s)."),
+            new PropertyLocalizationTranslation(LanguageCodes.German,
+                "Max. OCPP-Messwertintervall",
+                "OCPP-Ladestationen werden gebeten, alle 5 Sekunden Messwerte zu senden. Lehnt eine Ladestation das ab, wird das Intervall in 5-Sekunden-Schritten bis zu diesem Wert erhöht. Dies ist auch das Intervall der uhrzeitbasierten Messwerte. Leistungsänderungen warten mindestens das 3-Fache des Intervalls der langsamsten Ladestation (mit gesteuerten OCPP-Ladestationen mindestens 15 s). Änderungen wirken, sobald sich die Ladestationen neu verbinden. Leer lassen für den Standardwert (60 s)."));
+
         Register(x => x.PvValueUpdateIntervalSeconds,
             new PropertyLocalizationTranslation(LanguageCodes.English,
                 "Solar power refresh interval",
@@ -209,10 +217,10 @@ public class BaseConfigurationBasePropertyLocalization : PropertyLocalizationReg
         Register(x => x.HomeBatteryMinDynamicMinSoc,
             new PropertyLocalizationTranslation(LanguageCodes.English,
                 "Home Battery Min Dynamic Min Soc",
-                "Reserve that is always set as min SoC."),
+                "Lowest value the dynamic min SoC is ever set to. Grid price based home battery control also plans down to this SoC instead of the current dynamic min SoC."),
             new PropertyLocalizationTranslation(LanguageCodes.German,
                 "Minimaler dynamischer Mindest-Ladestand der Heimbatterie",
-                "Reserve, die immer als minimaler Ladestand gesetzt wird."));
+                "Niedrigster Wert, auf den der dynamische Mindest-Ladestand gesetzt wird. Die netzpreisbasierte Heimbatteriesteuerung plant außerdem bis hinunter zu diesem Ladestand statt bis zum aktuellen dynamischen Mindest-Ladestand."));
 
         Register(x => x.HomeBatteryMaxDynamicMinSoc,
             new PropertyLocalizationTranslation(LanguageCodes.English,
@@ -230,29 +238,21 @@ public class BaseConfigurationBasePropertyLocalization : PropertyLocalizationReg
                 "Berechnungspuffer für dynamischen Mindest-Ladestand",
                 "Sorgt dafür, dass die Heimbatterie nicht leer wird, selbst wenn Wetterprognosen falsch liegen oder der Energiebedarf höher als erwartet ist."));
 
-        Register(x => x.HoldHomeBatteryChargeSocBuffer,
-            new PropertyLocalizationTranslation(LanguageCodes.English,
-                "Hold Home Battery Charge Soc Buffer",
-                "Buffer used when dynamically calculating the Hold Home Battery Charge Soc. If left empty, a well-tested default value is used. Leaving it empty is recommended."),
-            new PropertyLocalizationTranslation(LanguageCodes.German,
-                "Puffer für dynamischen Halte-Ladestand der Heimbatterie",
-                "Puffer, der bei der dynamischen Berechnung des Halte-Ladestands verwendet wird. Wenn leer, wird ein gut getesteter Standardwert verwendet. Es wird empfohlen, das Feld leer zu lassen."));
-
         Register(x => x.ChargeHomeBatterySocBuffer,
             new PropertyLocalizationTranslation(LanguageCodes.English,
-                "Charge Home Battery Soc Buffer",
-                "Buffer used when dynamically calculating the Charge Home Battery Soc. If left empty, a well-tested default value is used. Leaving it empty is recommended."),
+                "Home Battery Grid Charge Buffer",
+                "Share of the home battery capacity added to the predicted house consumption until solar power can supply the house again. Limits how much energy is charged from the grid into the home battery for the house; negative values charge less. Charging for planned car charging is not limited by this. If left empty, a well-tested default value is used. Leaving it empty is recommended."),
             new PropertyLocalizationTranslation(LanguageCodes.German,
-                "Puffer für dynamischen Lade-Ladestand der Heimbatterie",
-                "Puffer, der bei der dynamischen Berechnung des Lade-Ladestands verwendet wird. Wenn leer, wird ein gut getesteter Standardwert verwendet. Es wird empfohlen, das Feld leer zu lassen."));
+                "Netzlade-Puffer der Heimbatterie",
+                "Anteil der Heimbatteriekapazität, der zum prognostizierten Hausverbrauch addiert wird, bis Solarstrom das Haus wieder versorgen kann. Begrenzt, wie viel Energie für das Haus aus dem Netz in die Heimbatterie geladen wird; negative Werte laden weniger. Laden für geplantes Fahrzeugladen wird dadurch nicht begrenzt. Wenn leer, wird ein gut getesteter Standardwert verwendet. Es wird empfohlen, das Feld leer zu lassen."));
 
         Register(x => x.GridPriceBasedHomeBatteryControl,
             new PropertyLocalizationTranslation(LanguageCodes.English,
                 "Grid Price Based Home Battery Control",
-                "Automatically holds the home battery charge or even charges the home battery from the grid when grid prices are low and the battery would not last until solar power can supply the house again. Requires a configured home battery control and grid prices."),
+                "Plans the home battery with grid prices until solar power can supply the house again: battery energy is saved for the most expensive hours, and in cheap hours the battery holds its charge or is charged from the grid if that is cheaper than buying grid power later (including the home battery usage costs). This covers the house as well as planned car charging from the grid. Requires a configured home battery control and grid prices."),
             new PropertyLocalizationTranslation(LanguageCodes.German,
                 "Netzpreisbasierte Heimbatteriesteuerung",
-                "Hält automatisch den Ladestand der Heimbatterie oder lädt sie sogar aus dem Netz, wenn die Netzpreise niedrig sind und die Batterie nicht reicht, bis Solarstrom das Haus wieder versorgen kann. Benötigt eine konfigurierte Heimbatteriesteuerung und Netzpreise."));
+                "Plant die Heimbatterie anhand der Netzpreise, bis Solarstrom das Haus wieder versorgen kann: Batterieenergie wird für die teuersten Stunden aufgespart, und in günstigen Stunden hält die Batterie ihren Ladestand oder wird aus dem Netz geladen, wenn das günstiger ist, als später Netzstrom zu kaufen (inklusive Nutzungskosten der Heimbatterie). Das gilt für das Haus und für geplantes Fahrzeugladen aus dem Netz. Benötigt eine konfigurierte Heimbatteriesteuerung und Netzpreise."));
 
         Register(x => x.HomeBatteryUsageCostsPerKwh,
             new PropertyLocalizationTranslation(LanguageCodes.English,
@@ -389,6 +389,14 @@ public class BaseConfigurationBasePropertyLocalization : PropertyLocalizationReg
             new PropertyLocalizationTranslation(LanguageCodes.German,
                 "BLE-Debug-Protokollierung",
                 "Lässt den BLE-Container die detaillierte Kommunikation mit den Fahrzeugen protokollieren. Nur zur Fehlersuche aktivieren, da die Protokolle sehr groß werden. Eine Änderung startet den Worker-Prozess eines Bluetooth-Adapters neu, sobald das nächste Fahrzeug auf diesem Adapter kontaktiert wird, wodurch die Verbindung zu diesem Fahrzeug kurz unterbrochen wird."));
+
+        Register(x => x.PersistFileLogLevel,
+            new PropertyLocalizationTranslation(LanguageCodes.English,
+                "Keep file log level after restart",
+                "When enabled, the file log level selected on the Support page is kept and applied again after a restart. Otherwise every restart sets it back to Fatal. Detailed levels like Verbose or Debug create large log files, which are kept for two days. Leave undecided to use the default (not kept)."),
+            new PropertyLocalizationTranslation(LanguageCodes.German,
+                "Datei-Protokollebene nach Neustart beibehalten",
+                "Wenn aktiviert, wird die auf der Support-Seite gewählte Datei-Protokollebene gespeichert und nach einem Neustart wieder angewendet. Andernfalls wird sie bei jedem Neustart auf Fatal zurückgesetzt. Detaillierte Ebenen wie Verbose oder Debug erzeugen große Protokolldateien, die zwei Tage aufbewahrt werden. Unentschieden lassen für den Standardwert (nicht beibehalten)."));
 
         Register(x => x.UseTeslaMateIntegration,
             new PropertyLocalizationTranslation(LanguageCodes.English,

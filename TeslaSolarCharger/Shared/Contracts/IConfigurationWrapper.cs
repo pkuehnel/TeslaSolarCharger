@@ -39,6 +39,13 @@ public interface IConfigurationWrapper
     Task SaveBaseConfiguration(DtoBaseConfiguration baseConfiguration);
     Task<bool> IsBaseConfigurationJsonRelevant();
     Task UpdateBaseConfigurationAsync(DtoBaseConfiguration dtoBaseConfiguration);
+
+    /// <summary>
+    /// Makes the next read load the base configuration file again. Needed after the file was replaced outside of
+    /// <see cref="UpdateBaseConfigurationAsync"/>: the file watcher that invalidates the cache otherwise reports the
+    /// change asynchronously, so a read right after the replacement could still return the old content.
+    /// </summary>
+    void InvalidateBaseConfigurationCache();
     Dictionary<string, string> CurrentPowerToGridHeaders();
     Dictionary<string, string> CurrentInverterPowerHeaders();
     decimal CurrentInverterPowerCorrectionFactor();
@@ -117,6 +124,12 @@ public interface IConfigurationWrapper
     /// set it.
     /// </summary>
     int BleDataRefreshIntervalSeconds();
+    /// <summary>
+    /// Longest OCPP meter value interval in seconds (upper bound for a rejected MeterValueSampleInterval and the
+    /// ClockAlignedDataInterval); <see cref="Dtos.BaseConfiguration.ConfigurationDefaults.OcppMaxMeterValueIntervalSeconds"/>
+    /// when the user never set it.
+    /// </summary>
+    int OcppMaxMeterValueIntervalSeconds();
 
     /// <summary>
     /// Minutes an idle BLE car is not polled via the infotainment system so it can fall asleep. Resolves the nullable
@@ -183,7 +196,6 @@ public interface IConfigurationWrapper
     bool DischargeHomeBatteryToMinSocDuringDay();
     decimal ChargingSwitchCosts();
 
-    int HoldHomeBatteryChargeSocBufferInPercent();
     int ChargeHomeBatterySocBufferInPercent();
     bool GridPriceBasedHomeBatteryControl();
     decimal HomeBatteryUsageCostsPerKwh();

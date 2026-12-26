@@ -138,6 +138,7 @@ else
                 <GenericInput T="int"
                               For="() => _dtoBaseConfiguration.Item.SkipPowerChangesOnLastAdjustmentNewerThanSeconds"
                               OnValueChanged="StateHasChanged"/>
+                <GenericInput T="int?" For="() => _dtoBaseConfiguration.Item.OcppMaxMeterValueIntervalSeconds" />
                 <GenericInput For="() => _dtoBaseConfiguration.Item.PvValueUpdateIntervalSeconds" />
                 <GenericInput For="() => _dtoBaseConfiguration.Item.MaxModbusErrorBackoffDuration" />
                 <GenericInput For="() => _dtoBaseConfiguration.Item.MinutesUntilSwitchOn" />
@@ -145,7 +146,6 @@ else
                 <GenericInput For="() => _dtoBaseConfiguration.Item.HomeBatteryMinDynamicMinSoc" />
                 <GenericInput For="() => _dtoBaseConfiguration.Item.HomeBatteryMaxDynamicMinSoc" />
                 <GenericInput For="() => _dtoBaseConfiguration.Item.DynamicMinSocCalculationBuffer" />
-                <GenericInput For="() => _dtoBaseConfiguration.Item.HoldHomeBatteryChargeSocBuffer" />
                 <GenericInput For="() => _dtoBaseConfiguration.Item.ChargeHomeBatterySocBuffer" />
                 <GenericInput For="() => _dtoBaseConfiguration.Item.GridPriceBasedHomeBatteryControl" />
                 <GenericInput For="() => _dtoBaseConfiguration.Item.HomeBatteryUsageCostsPerKwh" />
@@ -155,12 +155,17 @@ else
                 <GenericInput For="() => _dtoBaseConfiguration.Item.ChargingSwitchCosts" />
                 <hr/>
                 <GenericInput T="bool?"
-                              For="() => _dtoBaseConfiguration.Item.GetVehicleDataViaBle" />
+                              For="() => _dtoBaseConfiguration.Item.GetVehicleDataViaBle"
+                              TriState="true" />
                 <GenericInput T="int?" For="() => _dtoBaseConfiguration.Item.BleDataRefreshIntervalSeconds" />
                 <GenericInput T="int?" For="() => _dtoBaseConfiguration.Item.BleSleepWindowMinutes" />
                 <GenericInput T="int?" For="() => _dtoBaseConfiguration.Item.BleSleepStabilityMinutes" />
                 <GenericInput T="int?" For="() => _dtoBaseConfiguration.Item.BlePresenceMaxAgeSeconds" />
                 <GenericInput For="() => _dtoBaseConfiguration.Item.UseBleDebug" />
+                <hr/>
+                <GenericInput T="bool?"
+                              For="() => _dtoBaseConfiguration.Item.PersistFileLogLevel"
+                              TriState="true" />
                 <hr/>
                 <GenericInput For="() => _dtoBaseConfiguration.Item.MqttClientIdPrefix" />
                 <hr/>

@@ -15,6 +15,7 @@ namespace TeslaSolarCharger.Server.Controllers;
 public class DebugController(
     IFleetTelemetryConfigurationService fleetTelemetryConfigurationService,
     IDebugService debugService,
+    IFileLogLevelService fileLogLevelService,
     ITeslaFleetApiService teslaFleetApiService,
     IOcppChargePointConfigurationService ocppChargePointConfigurationService,
     ITscOnlyChargingCostService tscOnlyChargingCostService,
@@ -99,7 +100,7 @@ public class DebugController(
     [HttpGet]
     public IActionResult GetFileLogLevel()
     {
-        var level = debugService.GetFileLogLevel();
+        var level = fileLogLevelService.GetFileLogLevel();
         return Ok(new DtoValue<string>(level));
     }
 
@@ -116,9 +117,9 @@ public class DebugController(
     }
 
     [HttpPost]
-    public IActionResult SetFileLogLevel([FromQuery] string level)
+    public async Task<IActionResult> SetFileLogLevel([FromQuery] string level)
     {
-        debugService.SetFileLogLevel(level);
+        await fileLogLevelService.SetFileLogLevel(level);
         return Ok();
     }
 

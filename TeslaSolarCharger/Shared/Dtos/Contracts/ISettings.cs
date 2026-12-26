@@ -39,10 +39,24 @@ public interface ISettings
     /// </summary>
     ConcurrentDictionary<int, DtoOcppConnectorState> OcppConnectorStates { get; set; }
 
+    /// <summary>
+    /// Why the configuration of a charging station failed on its last connect, keyed by its ChargepointId. Such a
+    /// charging station is disconnected and not controlled until it accepts the configuration on a later connect.
+    /// </summary>
+    ConcurrentDictionary<string, string> OcppChargePointConfigurationErrors { get; set; }
+
     ConcurrentBag<DtoChargingSchedule> ChargingSchedules { get; set; }
     ConcurrentBag<NotChargingWithExpectedPowerReasonTemplate> GenericNotChargingWithExpectedPowerReasons { get; set; }
     ConcurrentDictionary<(int? carId, int? connectorId), List<NotChargingWithExpectedPowerReasonTemplate>> LoadPointSpecificNotChargingWithExpectedPowerReasons { get; set; }
-    ConcurrentDictionary<int, (int? carId, DateTimeOffset combinationTimeStamp)> ManualSetLoadPointCarCombinations { get; set; }
+    /// <summary>
+    /// Car per charging connector that was either chosen by the user or identified by a pilot current probe. Valid as
+    /// long as neither the car nor the connector was unplugged since.
+    /// </summary>
+    ConcurrentDictionary<int, (int? carId, DateTimeOffset combinationTimeStamp)> ConfirmedLoadPointCarCombinations { get; set; }
+    /// <summary>
+    /// When each charging connector was last probed for the car plugged into it.
+    /// </summary>
+    ConcurrentDictionary<int, DateTimeOffset> LastPilotCurrentProbes { get; set; }
     HashSet<DtoLoadpointCombination> LatestLoadPointCombinations { get; set; }
     int? LastLoggedHomeBatterySoc { get; set; }
     int? LearnedHomeBatteryChargingEnergyWh { get; set; }
@@ -52,7 +66,5 @@ public interface ISettings
     ConcurrentDictionary<int, DateTimeOffset> ChargingConnectorsWithNonZeroMeterValueAddedLastCycle { get; set; }
     NextSunEvent NextSunEvent { get; set; }
     bool IsHomeBatteryDischargingActive { get; set; }
-    DtoHomeBatterySocTarget? HomeBatteryHoldTarget { get; set; }
-    DtoHomeBatterySocTarget? HomeBatteryChargeTarget { get; set; }
     ConcurrentBag<DtoHomeBatteryScheduleWindow> HomeBatteryScheduleWindows { get; set; }
 }

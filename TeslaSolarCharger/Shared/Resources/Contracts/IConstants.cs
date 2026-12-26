@@ -16,6 +16,8 @@ public interface IConstants
     TimeSpan MaxTokenRequestWaitTime { get; }
     TimeSpan MinTokenRestLifetime { get; }
     int MaxTokenUnauthorizedCount { get; }
+    TimeSpan StartupDelay { get; }
+    TimeSpan StartupRetryInterval { get; }
     string CarConfigurationsConverted { get; }
     string BleBaseUrlConverted { get; }
     string DefaultMargin { get; }

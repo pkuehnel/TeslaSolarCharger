@@ -8,6 +8,8 @@ public interface IPowerToControlCalculationService
 
     int GetBatteryTargetChargingPower();
 
+    bool AreSolarValuesTooOld(TimeSpan pvValueUpdateAge);
+
     bool HasTooLateChanges(DtoLoadPointWithCurrentChargingValues chargingLoadPoint, DateTimeOffset earliestAmpChange,
         DateTimeOffset earliestPlugin);
 }

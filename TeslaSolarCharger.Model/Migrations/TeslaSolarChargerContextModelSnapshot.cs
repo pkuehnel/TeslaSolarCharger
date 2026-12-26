@@ -15,7 +15,7 @@ namespace TeslaSolarCharger.Model.Migrations
         protected override void BuildModel(ModelBuilder modelBuilder)
         {
 #pragma warning disable 612, 618
-            modelBuilder.HasAnnotation("ProductVersion", "10.0.12");
+            modelBuilder.HasAnnotation("ProductVersion", "10.0.15");
 
             modelBuilder.Entity("TeslaSolarCharger.Model.Entities.TeslaSolarCharger.BackendNotification", b =>
                 {
@@ -723,6 +723,9 @@ namespace TeslaSolarCharger.Model.Migrations
                     b.Property<string>("ChargepointId")
                         .IsRequired()
                         .HasColumnType("TEXT");
+
+                    b.Property<int?>("MeterValueSampleIntervalSeconds")
+                        .HasColumnType("INTEGER");
 
                     b.HasKey("Id");
 

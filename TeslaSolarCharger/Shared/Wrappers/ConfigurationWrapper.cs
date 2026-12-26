@@ -258,7 +258,7 @@ public class ConfigurationWrapper(
 
     public bool GetVehicleDataViaBle()
     {
-        //null defaults to false while the feature is being tested; will default to true in a future release.
+        //null means the user never decided and uses the default (enabled).
         var value = GetBaseConfiguration().GetVehicleDataViaBle;
         return value ?? true;
     }
@@ -274,6 +274,15 @@ public class ConfigurationWrapper(
         //sense and would hammer the BLE container, so clamp it.
         var value = GetBaseConfiguration().BleDataRefreshIntervalSeconds ?? ConfigurationDefaults.BleDataRefreshIntervalSeconds;
         return value < 1 ? 1 : value;
+    }
+
+    public int OcppMaxMeterValueIntervalSeconds()
+    {
+        //Null means the user never decided. Values outside the validated range can only come from a hand edited file and
+        //are clamped into it.
+        var value = GetBaseConfiguration().OcppMaxMeterValueIntervalSeconds ?? ConfigurationDefaults.OcppMaxMeterValueIntervalSeconds;
+        return Math.Clamp(value, OcppMeterValueIntervalHelper.MinMaxMeterValueIntervalSeconds,
+            OcppMeterValueIntervalHelper.MaxMaxMeterValueIntervalSeconds);
     }
 
     public int BleSleepWindowMinutes()
@@ -689,12 +698,6 @@ public class ConfigurationWrapper(
     public int DynamicMinSocCalculationBufferInPercent()
     {
         return GetBaseConfiguration().DynamicMinSocCalculationBuffer;
-    }
-
-    public int HoldHomeBatteryChargeSocBufferInPercent()
-    {
-        var stored = GetBaseConfiguration().HoldHomeBatteryChargeSocBuffer;
-        return stored ?? ConfigurationDefaults.HoldHomeBatteryChargeSocBuffer;
     }
 
     public int ChargeHomeBatterySocBufferInPercent()
@@ -1132,8 +1135,12 @@ public class ConfigurationWrapper(
             logger.LogWarning(ex, "Could not complete backup cleanup for {Config}", configFileLocation);
         }
         await File.WriteAllTextAsync(configFileLocation, jsonFileContent).ConfigureAwait(false);
-        var cache = MemoryCache.Default;
-        cache.Remove(_baseConfigurationMemoryCacheName, CacheEntryRemovedReason.ChangeMonitorChanged);
+        InvalidateBaseConfigurationCache();
+    }
+
+    public void InvalidateBaseConfigurationCache()
+    {
+        MemoryCache.Default.Remove(_baseConfigurationMemoryCacheName, CacheEntryRemovedReason.ChangeMonitorChanged);
     }
 
     //This method is used as before 2025-11-01 on each base config save a backup file was created. These need to be deleted.

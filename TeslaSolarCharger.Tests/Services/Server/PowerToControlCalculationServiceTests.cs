@@ -109,6 +109,7 @@ public class PowerToControlCalculationServiceTests : TestBase
         SetupConfig(homeBatteryMinSoc, homeBatteryChargingPower);
         Mock.Mock<IConfigurationWrapper>().Setup(c => c.PowerBuffer()).Returns(0);
         var settingsMock = Mock.Mock<ISettings>();
+        settingsMock.Setup(s => s.LastPvValueUpdate).Returns(CurrentFakeDate);
         settingsMock.Setup(s => s.Overage).Returns(overage);
         settingsMock.Setup(s => s.HomeBatterySoc).Returns(homeBatterySoc);
         settingsMock.Setup(s => s.HomeBatteryPower).Returns(homeBatteryPower);

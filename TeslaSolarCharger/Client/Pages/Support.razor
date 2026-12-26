@@ -78,6 +78,7 @@
         <div class="col">
             <GenericInput For="() => _fileLogLevel.Value"
                           LabelName='@T(TranslationKeys.SupportFileLogLevelLabel)'
+                          HelperText='@T(TranslationKeys.SupportFileLogLevelHelperText)'
                           ShouldBeInErrorState="@(_fileLogLevelSetErrorMessage != default)"
                           ErrorMessage="@_fileLogLevelSetErrorMessage"
                           OnButtonClicked="@(UpdateFileLogLevel)"

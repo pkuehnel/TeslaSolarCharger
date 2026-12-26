@@ -1,4 +1,5 @@
 ﻿using FluentValidation;
+using TeslaSolarCharger.Shared.Dtos.ChargingStation;
 using TeslaSolarCharger.Shared.Helper;
 using TeslaSolarCharger.Shared.Resources;
 
@@ -6,12 +7,23 @@ namespace TeslaSolarCharger.Shared.Dtos.BaseConfiguration;
 
 public class DtoBaseConfiguration : BaseConfigurationBase
 {
-    
+    /// <summary>
+    /// Filled by the server when the configuration is loaded, so the validation can tell which charging station needs a
+    /// longer time between power changes. Not stored: the configuration file only holds <see cref="BaseConfigurationBase"/>.
+    /// </summary>
+    public DtoSlowestChargingStation? SlowestChargingStation { get; set; }
 }
 
 
 public class BaseConfigurationValidator : AbstractValidator<DtoBaseConfiguration>
 {
+    private static int? MinimumSkipPowerChangesSeconds(DtoBaseConfiguration model)
+        => OcppMeterValueIntervalHelper.MinimumSkipPowerChangesSeconds(model.SlowestChargingStation?.MeterValueSampleIntervalSeconds);
+
+    private static int EffectiveSkipPowerChangesSeconds(DtoBaseConfiguration model)
+        => OcppMeterValueIntervalHelper.EffectiveSkipPowerChangesSeconds(model.SkipPowerChangesOnLastAdjustmentNewerThanSeconds,
+            model.SlowestChargingStation?.MeterValueSampleIntervalSeconds);
+
     public BaseConfigurationValidator()
     {
         When(x => x.UseTeslaMateAsDataSource, () =>
@@ -79,16 +91,27 @@ public class BaseConfigurationValidator : AbstractValidator<DtoBaseConfiguration
         RuleFor(x => x.SkipPowerChangesOnLastAdjustmentNewerThanSeconds)
             .GreaterThanOrEqualTo(0);
 
+        RuleFor(x => x.SkipPowerChangesOnLastAdjustmentNewerThanSeconds)
+            .Must((model, value) => value >= (MinimumSkipPowerChangesSeconds(model) ?? 0))
+            .WithMessage(model => $"Charging station {model.SlowestChargingStation?.ChargepointId} sends meter values every {model.SlowestChargingStation?.MeterValueSampleIntervalSeconds} s, therefore the whole control interval must be at least {OcppMeterValueIntervalHelper.SkipPowerChangesFactor} x {model.SlowestChargingStation?.MeterValueSampleIntervalSeconds} s = {MinimumSkipPowerChangesSeconds(model)} s. If that charging station is no longer used, delete it; a longer interval is re-checked whenever it reconnects.");
+
+        RuleFor(x => x.OcppMaxMeterValueIntervalSeconds)
+            .InclusiveBetween(OcppMeterValueIntervalHelper.MinMaxMeterValueIntervalSeconds, OcppMeterValueIntervalHelper.MaxMaxMeterValueIntervalSeconds)
+            .Must(value => value % OcppMeterValueIntervalHelper.MeterValueSampleIntervalStepSeconds == 0)
+            .WithMessage($"Needs to be a multiple of {OcppMeterValueIntervalHelper.MeterValueSampleIntervalStepSeconds} seconds, as the meter value sample interval is raised in steps of {OcppMeterValueIntervalHelper.MeterValueSampleIntervalStepSeconds} seconds.")
+            .When(x => x.OcppMaxMeterValueIntervalSeconds != null);
+
+        //Uses the interval that is actually applied, which a slow charging station can raise above the configured one.
         var minimumSwitchOnAndOffToSkipInterval = 60 * 2;
         RuleFor(x => x.MinutesUntilSwitchOn)
             .NotEmpty()
-            .Must((model, value) => (value * minimumSwitchOnAndOffToSkipInterval) >= model.SkipPowerChangesOnLastAdjustmentNewerThanSeconds)
-            .WithMessage("Time until switch on needs to be at least twice as high as Skip Power changes interval.");
+            .Must((model, value) => (value * minimumSwitchOnAndOffToSkipInterval) >= EffectiveSkipPowerChangesSeconds(model))
+            .WithMessage(model => $"Time until switch on needs to be at least twice as high as Skip Power changes interval ({EffectiveSkipPowerChangesSeconds(model)} s).");
 
         RuleFor(x => x.MinutesUntilSwitchOff)
             .NotEmpty()
-            .Must((model, value) => (value * minimumSwitchOnAndOffToSkipInterval) >= model.SkipPowerChangesOnLastAdjustmentNewerThanSeconds)
-            .WithMessage("Time until switch on needs to be at least twice as high as Skip Power changes interval.");
+            .Must((model, value) => (value * minimumSwitchOnAndOffToSkipInterval) >= EffectiveSkipPowerChangesSeconds(model))
+            .WithMessage(model => $"Time until switch off needs to be at least twice as high as Skip Power changes interval ({EffectiveSkipPowerChangesSeconds(model)} s).");
 
         RuleFor(x => x.HttpsAdditionalHostNames)
             .Must(value => GetInvalidHttpsHostNames(value).Count == 0)

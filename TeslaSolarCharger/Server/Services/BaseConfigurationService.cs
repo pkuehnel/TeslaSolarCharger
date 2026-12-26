@@ -3,6 +3,7 @@ using System.IO.Compression;
 using TeslaSolarCharger.Model.Contracts;
 using TeslaSolarCharger.Server.Contracts;
 using TeslaSolarCharger.Server.Scheduling;
+using TeslaSolarCharger.Server.Services.Contracts;
 using TeslaSolarCharger.Shared.Contracts;
 using TeslaSolarCharger.Shared.Dtos;
 using TeslaSolarCharger.Shared.Dtos.BaseConfiguration;
@@ -22,7 +23,8 @@ public class BaseConfigurationService(
     IDbConnectionStringHelper dbConnectionStringHelper,
     IConstants constants,
     IDateTimeProvider dateTimeProvider,
-    IAppStateNotifier appStateNotifier)
+    IAppStateNotifier appStateNotifier,
+    IFileLogLevelService fileLogLevelService)
     : IBaseConfigurationService
 {
     public async Task UpdateBaseConfigurationAsync(DtoBaseConfiguration baseConfiguration)
@@ -30,6 +32,8 @@ public class BaseConfigurationService(
         logger.LogTrace("{method}({@baseConfiguration})", nameof(UpdateBaseConfigurationAsync), baseConfiguration);
         var restartNeeded = await jobManager.StopJobs().ConfigureAwait(false);
         await teslaMateMqttService.DisconnectClient("configuration change").ConfigureAwait(false);
+        //The configuration may come from the client, whose copy of the persisted file log level can be stale.
+        fileLogLevelService.SetPersistedFileLogLevel(baseConfiguration);
         await configurationWrapper.UpdateBaseConfigurationAsync(baseConfiguration).ConfigureAwait(false);
         if (!configurationWrapper.GetVehicleDataFromTesla())
         {
@@ -171,14 +175,14 @@ public class BaseConfigurationService(
         }
     }
 
-    public void ProcessPendingRestore()
+    public bool ProcessPendingRestore()
     {
         logger.LogTrace("{method}()", nameof(ProcessPendingRestore));
         var pendingRestorePath = configurationWrapper.PendingRestoreDirectory();
         if (!Directory.Exists(pendingRestorePath))
         {
             logger.LogInformation("No pending restore found at: {pendingRestorePath}", pendingRestorePath);
-            return;
+            return false;
         }
         var files = Directory.GetFiles(pendingRestorePath, "*.zip");
         if (files.Length == 0)
@@ -195,7 +199,7 @@ public class BaseConfigurationService(
             {
                 logger.LogError(ex, "Couldn't clean up pending restore directory: {pendingRestorePath}", pendingRestorePath);
             }
-            return;
+            return false;
         }
 
         if (files.Length > 1)
@@ -205,7 +209,7 @@ public class BaseConfigurationService(
             {
                 File.Delete(file);
             }
-            return;
+            return false;
         }
 
         var fileToRestore = files.Single();
@@ -232,11 +236,13 @@ public class BaseConfigurationService(
 
             // Copy restored files
             CopyFiles(extractedFilesDirectory, configFileDirectoryPath);
+            configurationWrapper.InvalidateBaseConfigurationCache();
 
             // Clean up pending restore file
             File.Delete(fileToRestore);
 
             logger.LogInformation("Pending restore completed successfully");
+            return true;
         }
         catch (Exception ex)
         {

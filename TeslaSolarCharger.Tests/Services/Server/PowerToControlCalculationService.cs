@@ -76,7 +76,7 @@ public class PowerToControlCalculationService : TestBase
         var service = Mock.Create<TeslaSolarCharger.Server.Services.PowerToControlCalculationService>();
 
         // 2. Setup Settings (Live Data)
-        Mock.Mock<ISettings>().Setup(s => s.LastPvValueUpdate).Returns(DateTime.Now);
+        Mock.Mock<ISettings>().Setup(s => s.LastPvValueUpdate).Returns(CurrentFakeDate);
         Mock.Mock<ISettings>().Setup(s => s.Overage).Returns(gridOverage);
         Mock.Mock<ISettings>().Setup(s => s.InverterPower).Returns(inverterPower);
         Mock.Mock<ISettings>().Setup(s => s.HomeBatteryPower).Returns(batPower);

@@ -25,8 +25,6 @@ public interface IDebugService
 
     DtoOcppConnectorState GetOcppConnectorState(int connectorId);
     DtoCar? GetDtoCar(int carId);
-    void SetFileLogLevel(string level);
-    string GetFileLogLevel();
     Task WriteFileLogsToStream(Stream outputStream);
     Task StreamLogsToAsync(Stream stream);
     Task<List<MeterValue>> GetLatestMeterValues();

@@ -413,15 +413,21 @@ public class LoadPointManagementService : ILoadPointManagementService
                 continue;
             }
 
-            if (_settings.ManualSetLoadPointCarCombinations.TryGetValue(connectorId, out var value))
+            if (_settings.ConfirmedLoadPointCarCombinations.TryGetValue(connectorId, out var value))
             {
-                _logger.LogDebug("Found match in {settings}.{manualSetCombinations} for connector {connectorId}", nameof(_settings), nameof(_settings.ManualSetLoadPointCarCombinations), connectorId);
+                _logger.LogDebug("Found match in {settings}.{manualSetCombinations} for connector {connectorId}", nameof(_settings), nameof(_settings.ConfirmedLoadPointCarCombinations), connectorId);
                 var matchValid = true;
                 var carId = value.carId;
                 if (carId != default)
                 {
                     _logger.LogTrace("Found car {carId} for connector {connectorId} in manual set combinations", carId, connectorId);
                     var car = _settings.Cars.First(c => c.Id == carId.Value);
+                    if (car.ShouldBeManaged != true)
+                    {
+                        _logger.LogDebug("Car {carId} is not managed anymore, therefore it can not be set as car for charging connector {connectorId}.", carId, connectorId);
+                        matchValid = false;
+                    }
+
                     if (car.PluggedIn.Value != true)
                     {
                         _logger.LogDebug("Car {carId} is not plugged in, therefore it can not be set as car for charging connector {connectorId}.", carId, connectorId);
@@ -467,18 +473,24 @@ public class LoadPointManagementService : ILoadPointManagementService
                         {
                             ac.CarId,
                             ac.Car.CarType,
+                            ac.Car.UseFleetTelemetry,
+                            ac.Car.UseBle,
+                            ac.Car.ShouldBeManaged,
                         }).ToHashSet(),
                     c.AllowGuestCars,
                 })
                 .FirstAsync().ConfigureAwait(false);
 
 
+            //Cars whose pilot current can be observed are only matched by a pilot current probe: a plug in time also
+            //matches a car plugged into another wallbox at the same time.
             var matchingCars = plugInRelevantCarData
                 .Where(car => car.PluggedIn.LastChanged >= matchWindowStart
                               && car.PluggedIn.LastChanged <= matchWindowEnd
                               && car.IsHomeGeofence.Value == true
                               && car.PluggedIn.Value == true
-                              && chargerDatabaseInformation.AllowedCars.Any(ac => ac.CarId == car.Id))
+                              && chargerDatabaseInformation.AllowedCars.Any(ac => ac.CarId == car.Id
+                                  && !PilotCurrentProbeService.CanObservePilotCurrent(ac.CarType, ac.UseFleetTelemetry, ac.UseBle, _configurationWrapper)))
                 .ToList();
 
             if (matchingCars.Count == 1)
@@ -505,7 +517,7 @@ public class LoadPointManagementService : ILoadPointManagementService
                     var manualCars = chargerDatabaseInformation.AllowedCars
                         .Where(c => c.CarType != CarType.Tesla)
                         .ToList();
-                    if (manualCars.Count == 1)
+                    if (manualCars.Count == 1 && manualCars.First().ShouldBeManaged == true)
                     {
                         _logger.LogTrace("Only one manual car ({carId}) for connector {connectorId} found, use it", manualCars.First().CarId, connectorId);
                         matches.Add(new(manualCars.First().CarId, connectorId));
@@ -651,7 +663,7 @@ public class LoadPointManagementService : ILoadPointManagementService
             }
 
         }
-        _settings.ManualSetLoadPointCarCombinations[chargingConnectorId] = (carId, currentDate);
+        _settings.ConfirmedLoadPointCarCombinations[chargingConnectorId] = (carId, currentDate);
         await GetLoadPointsToManage().ConfigureAwait(false);
         if (carIdBeforeChange != default)
         {

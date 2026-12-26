@@ -36,6 +36,7 @@ public static class TranslationKeys
     public static string SupportInMemoryLogLevelLabel => nameof(SupportInMemoryLogLevelLabel);
     public static string SupportInMemoryLogCapacityLabel => nameof(SupportInMemoryLogCapacityLabel);
     public static string SupportFileLogLevelLabel => nameof(SupportFileLogLevelLabel);
+    public static string SupportFileLogLevelHelperText => nameof(SupportFileLogLevelHelperText);
     public static string SupportDownloadServerFileLogsButton => nameof(SupportDownloadServerFileLogsButton);
     public static string SupportBleContainerLogsSectionTitle => nameof(SupportBleContainerLogsSectionTitle);
     public static string SupportBleContainerUsedByFormat => nameof(SupportBleContainerUsedByFormat);
@@ -758,10 +759,12 @@ public static class TranslationKeys
     public static string RestPvValueAddNewHeaderButton => nameof(RestPvValueAddNewHeaderButton);
 
     public static string NotChargingReasonOcppConnectionNotEstablished => nameof(NotChargingReasonOcppConnectionNotEstablished);
+    public static string NotChargingReasonOcppConfigurationNotAccepted => nameof(NotChargingReasonOcppConfigurationNotAccepted);
     public static string NotChargingReasonCarNotAtHome => nameof(NotChargingReasonCarNotAtHome);
     public static string NotChargingReasonCarNotPluggedIn => nameof(NotChargingReasonCarNotPluggedIn);
     public static string NotChargingReasonConnectorNotPluggedIn => nameof(NotChargingReasonConnectorNotPluggedIn);
     public static string NotChargingReasonCarNotAllowing => nameof(NotChargingReasonCarNotAllowing);
+    public static string NotChargingReasonChargerNotSupplyingPower => nameof(NotChargingReasonChargerNotSupplyingPower);
     public static string NotChargingReasonWaitingPhaseSwitchCooldown => nameof(NotChargingReasonWaitingPhaseSwitchCooldown);
     public static string NotChargingReasonWaitingPhaseIncrease => nameof(NotChargingReasonWaitingPhaseIncrease);
     public static string NotChargingReasonWaitingPhaseReduction => nameof(NotChargingReasonWaitingPhaseReduction);
@@ -1255,7 +1258,7 @@ public static class TranslationKeys
     public static string HttpsInstallWindowsSteps => nameof(HttpsInstallWindowsSteps);
     public static string HttpsInstallMacTitle => nameof(HttpsInstallMacTitle);
     public static string HttpsInstallMacSteps => nameof(HttpsInstallMacSteps);
-    public static string HttpsPortNotPublishedHint => nameof(HttpsPortNotPublishedHint);
+    public static string HttpsPortPublishingUnverifiedHint => nameof(HttpsPortPublishingUnverifiedHint);
 
     public static string UsableEnergyLearnedInUse => nameof(UsableEnergyLearnedInUse);
     public static string UsableEnergyLearnedNotUsedLearningOff => nameof(UsableEnergyLearnedNotUsedLearningOff);
