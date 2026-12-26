@@ -85,6 +85,52 @@ public class LoadPointManagementServiceGetCarConnectorMatchesTests : TestBase
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GetLoadPointsToManage_ReturnsConnectorWithoutCar_WhenConfirmedCarIsNotManagedAnymore(bool allowGuestCars)
+    {
+        await Seed(CarType.Tesla, true, false, allowGuestCars);
+        _settings.ConfirmedLoadPointCarCombinations[ConnectorId] = (CarId, CurrentFakeDate);
+        await SetCarUnmanaged();
+
+        await AssertConnectorIsManagedWithoutCar();
+    }
+
+    [Fact]
+    public async Task GetLoadPointsToManage_ReturnsConnectorWithoutCar_WhenOnlyAllowedManualCarIsNotManaged()
+    {
+        await Seed(CarType.Manual, false, false, false);
+        await SetCarUnmanaged();
+
+        await AssertConnectorIsManagedWithoutCar();
+    }
+
+    [Fact]
+    public async Task GetCarConnectorMatches_KeepsManagedConfirmedCar_WhenItIsNotRequested()
+    {
+        //Only charging cars are requested for the current charging values, a car on a connector might not report its power yet.
+        await Seed(CarType.Tesla, true, false);
+        _settings.ConfirmedLoadPointCarCombinations[ConnectorId] = (CarId, CurrentFakeDate);
+
+        var matches = await Mock.Create<LoadPointManagementService>()
+            .GetCarConnectorMatches(Array.Empty<int>(), new[] { ConnectorId }, false);
+
+        Assert.Equal(CarId, Assert.Single(matches).CarId);
+    }
+
+    [Fact]
+    public async Task GetCarConnectorMatches_MatchesOnlyAllowedManualCar_WhenItIsManaged()
+    {
+        await Seed(CarType.Manual, false, false, false);
+        _settings.Cars.Single().PluggedIn.Update(_plugInTime.AddMinutes(1), false);
+
+        var matches = await Mock.Create<LoadPointManagementService>()
+            .GetCarConnectorMatches(new[] { CarId }, new[] { ConnectorId }, false);
+
+        Assert.Equal(CarId, Assert.Single(matches).CarId);
+    }
+
+    [Theory]
     [InlineData(0)]
     [InlineData(-60)]
     public async Task GetCarConnectorMatches_LeavesOnlyAllowedTeslaToTheProbe_WhenGuestCarsAreNotAllowed(int carPluggedInMinutesBeforeConnector)
@@ -130,6 +176,24 @@ public class LoadPointManagementServiceGetCarConnectorMatchesTests : TestBase
 
         Assert.Equal(CarId, matches.Single(m => m.ChargingConnectorId == ConnectorId).CarId);
         Assert.Contains(matches, m => m.CarId == ManualCarId && m.ChargingConnectorId == null);
+    }
+
+    private async Task SetCarUnmanaged()
+    {
+        Context.Cars.Single(c => c.Id == CarId).ShouldBeManaged = false;
+        await Context.SaveChangesAsync();
+        DetachAllEntities();
+        _settings.Cars.Single(c => c.Id == CarId).ShouldBeManaged = false;
+    }
+
+    private async Task AssertConnectorIsManagedWithoutCar()
+    {
+        Mock.Mock<ISettings>().Setup(s => s.LatestLoadPointCombinations).Returns(_settings.LatestLoadPointCombinations);
+
+        var loadPoint = Assert.Single(await Mock.Create<LoadPointManagementService>().GetLoadPointsToManage());
+
+        Assert.Equal(ConnectorId, loadPoint.ChargingConnectorId);
+        Assert.Null(loadPoint.CarId);
     }
 
     private async Task AddAllowedCar(int carId, CarType carType)
@@ -180,7 +244,7 @@ public class LoadPointManagementServiceGetCarConnectorMatchesTests : TestBase
         await Context.SaveChangesAsync();
         DetachAllEntities();
 
-        var dtoCar = new DtoCar { Id = CarId, Vin = "VIN", };
+        var dtoCar = new DtoCar { Id = CarId, Vin = "VIN", ShouldBeManaged = true, };
         dtoCar.IsHomeGeofence.Update(_plugInTime, true);
         dtoCar.PluggedIn.Update(_plugInTime.AddSeconds(-1), false);
         dtoCar.PluggedIn.Update(_plugInTime, true);
