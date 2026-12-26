@@ -422,6 +422,12 @@ public class LoadPointManagementService : ILoadPointManagementService
                 {
                     _logger.LogTrace("Found car {carId} for connector {connectorId} in manual set combinations", carId, connectorId);
                     var car = _settings.Cars.First(c => c.Id == carId.Value);
+                    if (car.ShouldBeManaged != true)
+                    {
+                        _logger.LogDebug("Car {carId} is not managed anymore, therefore it can not be set as car for charging connector {connectorId}.", carId, connectorId);
+                        matchValid = false;
+                    }
+
                     if (car.PluggedIn.Value != true)
                     {
                         _logger.LogDebug("Car {carId} is not plugged in, therefore it can not be set as car for charging connector {connectorId}.", carId, connectorId);
@@ -469,6 +475,7 @@ public class LoadPointManagementService : ILoadPointManagementService
                             ac.Car.CarType,
                             ac.Car.UseFleetTelemetry,
                             ac.Car.UseBle,
+                            ac.Car.ShouldBeManaged,
                         }).ToHashSet(),
                     c.AllowGuestCars,
                 })
@@ -510,7 +517,7 @@ public class LoadPointManagementService : ILoadPointManagementService
                     var manualCars = chargerDatabaseInformation.AllowedCars
                         .Where(c => c.CarType != CarType.Tesla)
                         .ToList();
-                    if (manualCars.Count == 1)
+                    if (manualCars.Count == 1 && manualCars.First().ShouldBeManaged == true)
                     {
                         _logger.LogTrace("Only one manual car ({carId}) for connector {connectorId} found, use it", manualCars.First().CarId, connectorId);
                         matches.Add(new(manualCars.First().CarId, connectorId));
