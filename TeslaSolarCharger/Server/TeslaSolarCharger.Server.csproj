@@ -71,8 +71,10 @@
 		<PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
 		<PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
 		<PackageReference Include="Quartz" Version="4.10.1" />
-		<PackageReference Include="Serilog.AspNetCore" Version="10.0.0" />
-		<PackageReference Include="Serilog.Settings.Configuration" Version="10.0.1" />
+		<PackageReference Include="Serilog.AspNetCore" Version="11.0.1" />
+		<!-- Pin to 11.0.1 to pull patched System.Text.Json and resolve GHSA-jhxf-6qff-p2jg / GHSA-mr7c-36pq-2g89 -->
+		<PackageReference Include="Microsoft.Extensions.DependencyModel" Version="11.0.1" />
+		<PackageReference Include="Serilog.Settings.Configuration" Version="11.0.1" />
 		<PackageReference Include="Serilog.Sinks.Console" Version="6.1.2" />
 		<PackageReference Include="SharpGrip.FluentValidation.AutoValidation.Mvc" Version="2.0.0" />
 		<PackageReference Include="SharpGrip.FluentValidation.AutoValidation.Shared" Version="2.0.0" />
