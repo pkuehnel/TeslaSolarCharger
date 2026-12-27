@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
@@ -248,6 +249,48 @@ public class AddChargingStationMeterValueSampleIntervalTests : TestBase
         Assert.Contains("ConnectorSwitch3to1PhaseSupported", await _service.AddChargingStationIfNotExisting(ChargePointId, CancellationToken.None));
     }
 
+    /// <summary>
+    /// The real configuration services against a fake charge point that reports <paramref name="reported"/> (a key not in
+    /// it is unknown) and answers every ChangeConfiguration with <paramref name="answer"/>.
+    /// </summary>
+    private (OcppChargingStationConfigurationService Service, List<string> SentActions) WithChargePoint(
+        Dictionary<string, string> reported, Func<ChangeConfigurationRequest, ConfigurationStatus> answer)
+    {
+        var sentActions = new List<string>();
+        var connection = new Mock<IOcppWebSocketConnectionHandlingService>();
+        connection.Setup(c => c.SendRequestAsync<GetConfigurationResponse>(ChargePointId, "GetConfiguration", It.IsAny<object>(), It.IsAny<CancellationToken>(), It.IsAny<TimeSpan?>()))
+            .ReturnsAsync((string _, string action, object request, CancellationToken _, TimeSpan? _) =>
+            {
+                sentActions.Add(action);
+                var key = ((GetConfigurationRequest)request).Key!.Single();
+                return reported.TryGetValue(key, out var value)
+                    ? new GetConfigurationResponse { ConfigurationKey = new List<KeyValue> { new() { Key = key, Value = value, }, }, }
+                    : new GetConfigurationResponse { ConfigurationKey = new List<KeyValue>(), UnknownKey = new List<string> { key, }, };
+            });
+        connection.Setup(c => c.SendRequestAsync<ChangeConfigurationResponse>(ChargePointId, "ChangeConfiguration", It.IsAny<object>(), It.IsAny<CancellationToken>(), It.IsAny<TimeSpan?>()))
+            .ReturnsAsync((string _, string action, object request, CancellationToken _, TimeSpan? _) =>
+            {
+                sentActions.Add(action);
+                return new ChangeConfigurationResponse { Status = answer((ChangeConfigurationRequest)request), };
+            });
+        connection.Setup(c => c.SendRequestAsync<ResetResponse>(ChargePointId, "Reset", It.IsAny<object>(), It.IsAny<CancellationToken>(), It.IsAny<TimeSpan?>()))
+            .ReturnsAsync((string _, string action, object _, CancellationToken _, TimeSpan? _) =>
+            {
+                sentActions.Add(action);
+                return new ResetResponse { Status = ResetStatus.Accepted, };
+            });
+        var configurationWrapper = new Mock<IConfigurationWrapper>();
+        configurationWrapper.Setup(w => w.OcppMaxMeterValueIntervalSeconds()).Returns(60);
+        configurationWrapper.Setup(w => w.IsFirstRun()).Returns(true);
+        var chargePointConfiguration = new OcppChargePointConfigurationService(Moq.Mock.Of<ILogger<OcppChargePointConfigurationService>>(),
+            connection.Object, configurationWrapper.Object);
+        var settings = new Mock<ISettings>();
+        settings.Setup(s => s.OcppConnectorStates).Returns(new ConcurrentDictionary<int, DtoOcppConnectorState>());
+        var service = new OcppChargingStationConfigurationService(Moq.Mock.Of<ILogger<OcppChargingStationConfigurationService>>(), Context,
+            chargePointConfiguration, configurationWrapper.Object, Moq.Mock.Of<ISetupStateService>(), settings.Object);
+        return (service, sentActions);
+    }
+
     [Fact]
     public async Task AnEaseeIsConfiguredAndAdded()
     {
@@ -261,31 +304,8 @@ public class AddChargingStationMeterValueSampleIntervalTests : TestBase
             ["MeterValuesAlignedData"] = "Current.Import,Current.Offered,Energy.Active.Import.Register,Power.Active.Import,Temperature,Voltage",
             ["NumberOfConnectors"] = "1",
         };
-        var connection = new Mock<IOcppWebSocketConnectionHandlingService>();
-        connection.Setup(c => c.SendRequestAsync<GetConfigurationResponse>(ChargePointId, "GetConfiguration", It.IsAny<object>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((string _, string _, object request, CancellationToken _) =>
-            {
-                var key = ((GetConfigurationRequest)request).Key!.Single();
-                return reported.TryGetValue(key, out var value)
-                    ? new GetConfigurationResponse { ConfigurationKey = new List<KeyValue> { new() { Key = key, Value = value, }, }, }
-                    : new GetConfigurationResponse { ConfigurationKey = new List<KeyValue>(), UnknownKey = new List<string> { key, }, };
-            });
-        connection.Setup(c => c.SendRequestAsync<ChangeConfigurationResponse>(ChargePointId, "ChangeConfiguration", It.IsAny<object>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((string _, string _, object request, CancellationToken _) =>
-            {
-                var change = (ChangeConfigurationRequest)request;
-                var rejected = change.Key == "MeterValueSampleInterval" && int.Parse(change.Value) < 30;
-                return new ChangeConfigurationResponse { Status = rejected ? ConfigurationStatus.Rejected : ConfigurationStatus.Accepted, };
-            });
-        var configurationWrapper = new Mock<IConfigurationWrapper>();
-        configurationWrapper.Setup(w => w.OcppMaxMeterValueIntervalSeconds()).Returns(60);
-        configurationWrapper.Setup(w => w.IsFirstRun()).Returns(true);
-        var chargePointConfiguration = new OcppChargePointConfigurationService(Moq.Mock.Of<ILogger<OcppChargePointConfigurationService>>(),
-            connection.Object, configurationWrapper.Object);
-        var settings = new Mock<ISettings>();
-        settings.Setup(s => s.OcppConnectorStates).Returns(new ConcurrentDictionary<int, DtoOcppConnectorState>());
-        var service = new OcppChargingStationConfigurationService(Moq.Mock.Of<ILogger<OcppChargingStationConfigurationService>>(), Context,
-            chargePointConfiguration, configurationWrapper.Object, Moq.Mock.Of<ISetupStateService>(), settings.Object);
+        var (service, sentActions) = WithChargePoint(reported, change =>
+            change.Key == "MeterValueSampleInterval" && int.Parse(change.Value) < 30 ? ConfigurationStatus.Rejected : ConfigurationStatus.Accepted);
 
         var error = await service.AddChargingStationIfNotExisting(ChargePointId, CancellationToken.None);
 
@@ -295,6 +315,38 @@ public class AddChargingStationMeterValueSampleIntervalTests : TestBase
         Assert.Equal(30, station.MeterValueSampleIntervalSeconds);
         Assert.False(station.CanSwitchBetween1And3Phases);
         Assert.Single(station.Connectors);
+        Assert.DoesNotContain("Reset", sentActions);
+    }
+
+    [Fact]
+    public async Task AnEBoxProfessionalIsConfiguredWithoutReboot()
+    {
+        //Replays the log of a Compleo/innogy eBox professional on a reconnect: it lists the measurands with a space after
+        //each comma (also after TSC wrote them without), only accepts 15 s and answers RebootRequired to list changes.
+        //Comparing the lists without ignoring the spaces hard-reset it on every connect.
+        var reported = new Dictionary<string, string>
+        {
+            ["MeterValueSampleInterval"] = "15",
+            ["ClockAlignedDataInterval"] = "60",
+            ["MeterValuesSampledData"] = "Power.Active.Import, Current.Import, Voltage",
+            ["MeterValuesAlignedData"] = "Power.Active.Import, Current.Import, Voltage",
+            ["NumberOfConnectors"] = "1",
+            ["ConnectorSwitch3to1PhaseSupported"] = "false",
+        };
+        var (service, sentActions) = WithChargePoint(reported, change => change.Key == "MeterValueSampleInterval"
+            ? int.Parse(change.Value) < 15 ? ConfigurationStatus.Rejected : ConfigurationStatus.Accepted
+            : ConfigurationStatus.RebootRequired);
+
+        var error = await service.AddChargingStationIfNotExisting(ChargePointId, CancellationToken.None);
+
+        Assert.Null(error);
+        var station = await StoredStation();
+        Assert.NotNull(station);
+        Assert.Equal(15, station.MeterValueSampleIntervalSeconds);
+        Assert.Single(station.Connectors);
+        Assert.DoesNotContain("Reset", sentActions);
+        //Only the interval is re-tested (5 and 10 rejected, 15 accepted), the measurand lists are left alone.
+        Assert.Equal(3, sentActions.Count(a => a == "ChangeConfiguration"));
     }
 
     [Fact]
