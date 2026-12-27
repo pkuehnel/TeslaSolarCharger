@@ -335,7 +335,10 @@ public class OcppChargePointConfigurationService(ILogger<OcppChargePointConfigur
         {
             return true;
         }
-        var meterValuesSet = value.Split(',').ToHashSet();
+        //OCPP 1.6 lists are comma separated, but some charge points (e.g. Compleo/innogy eBox professional) report and
+        //store them with a space after each comma. Not ignoring it made the value never match, so it was set again on every
+        //connect, and its RebootRequired answer rebooted the charge point on every connect.
+        var meterValuesSet = value.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).ToHashSet();
         return meterValuesSet.SetEquals(MeterValuesData);
     }
 
