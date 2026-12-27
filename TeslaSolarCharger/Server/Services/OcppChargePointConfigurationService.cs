@@ -19,6 +19,14 @@ public class OcppChargePointConfigurationService(ILogger<OcppChargePointConfigur
 
     private static readonly string[] MeterValuesData = ["Power.Active.Import", "Current.Import", "Voltage"];
 
+    /// <summary>
+    /// How long reading or changing a configuration key waits for the answer. Longer than for any other request: an
+    /// innogy eBox professional S takes 5 to 9 seconds per GetConfiguration on a healthy connection and did not answer
+    /// within 10 seconds after any boot, which got it refused and disconnected each time. Charging commands keep the short
+    /// default, so waiting longer here delays none of them.
+    /// </summary>
+    internal static readonly TimeSpan ConfigurationRoundTripTimeout = TimeSpan.FromSeconds(30);
+
     public async Task<Result<object>> TriggerStatusNotification(string chargePointId, CancellationToken cancellationToken)
     {
         logger.LogTrace("{method}({chargePointId})", nameof(TriggerStatusNotification), chargePointId);
@@ -256,7 +264,8 @@ public class OcppChargePointConfigurationService(ILogger<OcppChargePointConfigur
             var ocppResponse = await ocppWebSocketConnectionHandlingService.SendRequestAsync<GetConfigurationResponse>(chargepointId,
                 "GetConfiguration",
                 getConfigurationRequest,
-                cancellationToken);
+                cancellationToken,
+                ConfigurationRoundTripTimeout);
             return new(ocppResponse, null, null);
         }
         catch (Exception ex)
@@ -355,7 +364,8 @@ public class OcppChargePointConfigurationService(ILogger<OcppChargePointConfigur
             var ocppResponse = await ocppWebSocketConnectionHandlingService.SendRequestAsync<ChangeConfigurationResponse>(chargepointId,
                 "ChangeConfiguration",
                 changeConfigurationRequest,
-                cancellationToken);
+                cancellationToken,
+                ConfigurationRoundTripTimeout);
             logger.LogDebug("Charge point {chargePointId} answered {status} to setting {key} = {value}", chargepointId, ocppResponse.Status, key, value);
             if (ocppResponse.Status == ConfigurationStatus.Accepted || ocppResponse.Status == ConfigurationStatus.RebootRequired)
             {

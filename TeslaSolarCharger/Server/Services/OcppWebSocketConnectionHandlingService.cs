@@ -30,7 +30,8 @@ public sealed class OcppWebSocketConnectionHandlingService(
 {
     private readonly TimeSpan _sendTimeout = TimeSpan.FromSeconds(5);
     private readonly TimeSpan _messageHandlingTimeout = TimeSpan.FromSeconds(20);
-    private TimeSpan RoundTripTimeout => _sendTimeout * 2;
+    /// <summary>How long a request to the charge point waits for its answer unless the caller asks for longer.</summary>
+    internal TimeSpan RoundTripTimeout { get; set; } = TimeSpan.FromSeconds(10);
     private readonly TimeSpan _clientSideHeartbeatTimeout = TimeSpan.FromSeconds(120);
     private TimeSpan ClientSideHeartbeatConfigured => (_clientSideHeartbeatTimeout / 2) + _sendTimeout;
 
@@ -104,9 +105,7 @@ public sealed class OcppWebSocketConnectionHandlingService(
             var configurationError = await chargingStationConfigurationService.AddChargingStationIfNotExisting(chargePointId, cancellationToken);
             //The charge point reconnected (or dropped) while it was configured. Its requests went to whichever connection
             //was current, so the outcome says nothing about this connection: the current one decides on its own.
-            if (cancellationToken.IsCancellationRequested
-                || !_connections.TryGetValue(chargePointId, out var currentConnection)
-                || !ReferenceEquals(currentConnection, dto))
+            if (cancellationToken.IsCancellationRequested || !IsCurrentConnection(dto))
             {
                 logger.LogInformation("Connection of {chargePointId} was replaced or closed while it was configured", chargePointId);
                 await RemoveWebSocket(chargePointId, dto).ConfigureAwait(false);
@@ -128,6 +127,9 @@ public sealed class OcppWebSocketConnectionHandlingService(
                 var connectorState = await GetDtoOcppConnectorStateWithCorrectPluggedInState(scope, chargingConnectorId, cancellationToken).ConfigureAwait(false);
                 settings.OcppConnectorStates.TryAdd(chargingConnectorId, connectorState);
                 logger.LogInformation("Added charging connector state for chargingconnectorId {chargingConnectorId}", chargingConnectorId);
+                //The status the charge point reported while it was configured. A status arriving right now is applied by
+                //its own handler instead, whichever of the two comes second.
+                await TryApplyUnappliedStatus(dto, chargingConnectorId).ConfigureAwait(false);
                 _ = Task.Run(async () =>
                 {
                     try
@@ -207,6 +209,12 @@ public sealed class OcppWebSocketConnectionHandlingService(
             .Select(c => c.Id)
             .ToHashSetAsync().ConfigureAwait(false);
         return connectorIds;
+    }
+
+    private bool IsCurrentConnection(DtoOcppWebSocket dto)
+    {
+        return _connections.TryGetValue(dto.ChargePointId, out var currentConnection)
+               && ReferenceEquals(currentConnection, dto);
     }
 
 
@@ -357,11 +365,11 @@ public sealed class OcppWebSocketConnectionHandlingService(
                     switch (messageTypeId)
                     {
                         case MessageTypeId.Call:
-                            var resp = await HandleIncomingCall(dto.ChargePointId, uniqueMessageId, root,
+                            var resp = await HandleIncomingCall(dto, uniqueMessageId, root,
                                 new CancellationTokenSource(_messageHandlingTimeout).Token);
                             if (!string.IsNullOrEmpty(resp))
                             {
-                                await SendTextAsync(dto.ChargePointId,
+                                await SendTextAsync(dto,
                                     resp,
                                     new CancellationTokenSource(_sendTimeout).Token);
                             }
@@ -409,7 +417,7 @@ public sealed class OcppWebSocketConnectionHandlingService(
     {
         try
         {
-            await SendTextAsync(dto.ChargePointId, BuildError(code, description, uniqueId, null),
+            await SendTextAsync(dto, BuildError(code, description, uniqueId, null),
                 new CancellationTokenSource(_sendTimeout).Token).ConfigureAwait(false);
         }
         catch (Exception ex)
@@ -508,7 +516,7 @@ public sealed class OcppWebSocketConnectionHandlingService(
             logger.LogWarning("Acknowledging an unreadable {action} of {chargePointId} so its queue can move past it",
                 head.Action, dto.ChargePointId);
             var envelope = new CallResult<object>(uniqueId, new object());
-            await SendTextAsync(dto.ChargePointId, JsonSerializer.Serialize(envelope, JsonOpts),
+            await SendTextAsync(dto, JsonSerializer.Serialize(envelope, JsonOpts),
                 new CancellationTokenSource(_sendTimeout).Token).ConfigureAwait(false);
             return;
         }
@@ -518,7 +526,8 @@ public sealed class OcppWebSocketConnectionHandlingService(
     public async Task<TResp> SendRequestAsync<TResp>(string chargePointIdentifier,
         string action,
         object requestPayload,
-        CancellationToken outerCt)
+        CancellationToken outerCt,
+        TimeSpan? roundTripTimeout = null)
     {
         // 1) Build array frame [ 2, "<uid>", "Action", {…payload…} ]
         var uid = Guid.NewGuid().ToString("N");
@@ -535,11 +544,11 @@ public sealed class OcppWebSocketConnectionHandlingService(
             throw new InvalidOperationException("UID collision—should never happen");
 
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(outerCt);
-        cts.CancelAfter(RoundTripTimeout);           // response timeout
+        cts.CancelAfter(roundTripTimeout ?? RoundTripTimeout);           // response timeout
 
         try
         {
-            await SendTextAsync(dto.ChargePointId, json, cts.Token);
+            await SendTextAsync(dto, json, cts.Token);
 
             // 3) Wait until ReceiveLoop completes the TCS
             await using (cts.Token.Register(() => tcs.TrySetCanceled(cts.Token),
@@ -555,15 +564,14 @@ public sealed class OcppWebSocketConnectionHandlingService(
         }
     }
 
-    private Task SendTextAsync(string chargePointId, string message,
+    /// <summary>
+    /// Sends over the given connection. An answer belongs to the connection its request arrived on, never to a newer one
+    /// that replaced it: that connection never sent the request and cannot match the answer.
+    /// </summary>
+    private Task SendTextAsync(DtoOcppWebSocket dto, string message,
         CancellationToken ct = default)
     {
-        logger.LogTrace("{method}({chargePointId}, {message})", nameof(SendTextAsync), chargePointId, message);
-        if (!_connections.TryGetValue(chargePointId, out var dto))
-        {
-            logger.LogWarning("No open WS for {chargePointId}", chargePointId);
-            return Task.CompletedTask;
-        }
+        logger.LogTrace("{method}({chargePointId}, {message})", nameof(SendTextAsync), dto.ChargePointId, message);
         var payload = Encoding.UTF8.GetBytes(message);
         return SendInternalAsync(dto, payload, WebSocketMessageType.Text, ct);
     }
@@ -571,8 +579,9 @@ public sealed class OcppWebSocketConnectionHandlingService(
     /// <summary>
     /// Inspects an incoming OCPP frame and returns the JSON to send back.
     /// </summary>
-    private async Task<string> HandleIncomingCall(string chargePointId, string uniqueMessageId, JsonElement root, CancellationToken cancellationToken)
+    private async Task<string> HandleIncomingCall(DtoOcppWebSocket dto, string uniqueMessageId, JsonElement root, CancellationToken cancellationToken)
     {
+        var chargePointId = dto.ChargePointId;
         var action = root[2].GetString()!;
         var payload = root.GetArrayLength() >= 4 ? root[3] : default;
 
@@ -588,7 +597,7 @@ public sealed class OcppWebSocketConnectionHandlingService(
             }
             if (action == "StatusNotification")
             {
-                return await HandleStatusNotification(chargePointId, uniqueMessageId, payload, cancellationToken);
+                return await HandleStatusNotification(dto, uniqueMessageId, payload, cancellationToken);
             }
 
             if (action == "StartTransaction")
@@ -680,9 +689,17 @@ public sealed class OcppWebSocketConnectionHandlingService(
         return JsonSerializer.Serialize(envelope, JsonOpts);
     }
 
-    private async Task<string> HandleStatusNotification(string chargePointId, string uniqueId, JsonElement payload,
+    /// <summary>
+    /// Answers at once, also while the charge point is still configured. The answer carries nothing, and a charge point
+    /// waiting for it sends nothing else in the meantime (OCPP-J 1.6, 4.1.1). Connector states only exist once the charge
+    /// point is configured, so a status of a known connector that arrives before is kept on its connection and applied as
+    /// soon as the state is created. A connector the database does not know yet - the first connect of a new charge point -
+    /// is still rejected; its status is asked for again once it is configured.
+    /// </summary>
+    private async Task<string> HandleStatusNotification(DtoOcppWebSocket dto, string uniqueId, JsonElement payload,
         CancellationToken cancellationToken)
     {
+        var chargePointId = dto.ChargePointId;
         logger.LogTrace("{method}({chargePointId}, {uniqueId})", nameof(HandleStatusNotification), chargePointId, uniqueId);
         // a) Deserialize the request payload
         var req = payload.Deserialize<StatusNotificationRequest>(JsonOpts);
@@ -709,28 +726,22 @@ public sealed class OcppWebSocketConnectionHandlingService(
                 "The connector ID does not exist for charging station.");
         }
 
-        foreach (var databaseChargePointId in chargingConnectorIds)
+        if (chargingConnectorIds.Count > 0)
         {
-            var ocppConnectorState = await GetConnectorStateAsync(databaseChargePointId, cancellationToken);
+            //Taken now, not when it is applied, so a status kept for a while does not look newer than it is.
             var timestamp = req.Timestamp == default
                 ? dateTimeProvider.DateTimeOffSetUtcNow()
                 : new(req.Timestamp.Value, TimeSpan.Zero);
-            await UpdateCacheBasedOnState(databaseChargePointId, req.Status, ocppConnectorState, timestamp).ConfigureAwait(false);
-            //Only add value if with this timestamp it was updated
-            if (timestamp == ocppConnectorState.IsPluggedIn.Timestamp)
+            var status = new DtoUnappliedConnectorStatus(req.Status, timestamp);
+            foreach (var chargingConnectorId in chargingConnectorIds)
             {
-                var databaseValueBufferService = scope.ServiceProvider.GetRequiredService<IDatabaseValueBufferService>();
-                databaseValueBufferService.Add(new OcppChargingStationConnectorValueLog()
-                {
-                    Timestamp = ocppConnectorState.IsPluggedIn.Timestamp,
-                    Type = OcppChargingStationConnectorValueType.IsPluggedIn,
-                    BooleanValue = ocppConnectorState.IsPluggedIn.Value,
-                    OcppChargingStationConnectorId = databaseChargePointId,
-                });
-            }
-            if (ocppConnectorState.IsPluggedIn.Value == false)
-            {
-                settings.ConfirmedLoadPointCarCombinations.Remove(databaseChargePointId, out _);
+                //Every status passes through the connection first, also when its connector state exists. Kept first and
+                //looked for the state second, while the connection setup creates the state first and looks for kept
+                //statuses second, at least one of them sees the other and none is lost.
+                //Frames are handled concurrently, so an older status may come second; it must not replace the newer one.
+                dto.UnappliedStatuses.AddOrUpdate(chargingConnectorId, status,
+                    (_, kept) => status.Timestamp < kept.Timestamp ? kept : status);
+                await TryApplyUnappliedStatus(dto, chargingConnectorId).ConfigureAwait(false);
             }
         }
 
@@ -745,6 +756,72 @@ public sealed class OcppWebSocketConnectionHandlingService(
     }
 
     /// <summary>
+    /// Applies the status the connection keeps for the connector, if the connector state exists and the connection is
+    /// still the current one. Otherwise the status stays where it is: on a replaced or closed connection it is dropped
+    /// with that connection, so it can never change the state of a newer one.
+    /// </summary>
+    private async Task TryApplyUnappliedStatus(DtoOcppWebSocket dto, int chargingConnectorId)
+    {
+        logger.LogTrace("{method}({chargePointId}, {chargingConnectorId})", nameof(TryApplyUnappliedStatus),
+            dto.ChargePointId, chargingConnectorId);
+        //Both sides write before they read (see HandleStatusNotification). Without a full fence the read of one side
+        //could be moved before its own write, and on a weak memory model such as ARM both could miss the other.
+        Interlocked.MemoryBarrier();
+        //The state is looked up before the connection is checked: a newer connection only creates its states once it is
+        //current, so a state found first can never belong to a connection that replaced this one.
+        if (!settings.OcppConnectorStates.TryGetValue(chargingConnectorId, out var ocppConnectorState))
+        {
+            logger.LogDebug("Keeping status of charging connector {chargingConnectorId} of {chargePointId} until its connector state exists",
+                chargingConnectorId, dto.ChargePointId);
+            return;
+        }
+        if (!IsCurrentConnection(dto))
+        {
+            logger.LogDebug("Ignoring status of charging connector {chargingConnectorId} as the connection of {chargePointId} was replaced or closed",
+                chargingConnectorId, dto.ChargePointId);
+            return;
+        }
+        //Whoever takes it applies it, so every status is applied at most once.
+        if (!dto.UnappliedStatuses.TryRemove(chargingConnectorId, out var status))
+        {
+            return;
+        }
+        try
+        {
+            await ApplyStatus(chargingConnectorId, status, ocppConnectorState).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            //A status that cannot be applied must not cost the connection setup that applies it, nor the answer the charge
+            //point waits for.
+            logger.LogError(ex, "Could not apply status {@status} of charging connector {chargingConnectorId} of {chargePointId}",
+                status, chargingConnectorId, dto.ChargePointId);
+        }
+    }
+
+    private async Task ApplyStatus(int chargingConnectorId, DtoUnappliedConnectorStatus status, DtoOcppConnectorState ocppConnectorState)
+    {
+        logger.LogTrace("{method}({chargingConnectorId}, {@status})", nameof(ApplyStatus), chargingConnectorId, status);
+        await UpdateCacheBasedOnState(chargingConnectorId, status.Status, ocppConnectorState, status.Timestamp).ConfigureAwait(false);
+        //Only add value if with this timestamp it was updated
+        if (status.Timestamp == ocppConnectorState.IsPluggedIn.Timestamp)
+        {
+            var databaseValueBufferService = serviceProvider.GetRequiredService<IDatabaseValueBufferService>();
+            databaseValueBufferService.Add(new OcppChargingStationConnectorValueLog()
+            {
+                Timestamp = ocppConnectorState.IsPluggedIn.Timestamp,
+                Type = OcppChargingStationConnectorValueType.IsPluggedIn,
+                BooleanValue = ocppConnectorState.IsPluggedIn.Value,
+                OcppChargingStationConnectorId = chargingConnectorId,
+            });
+        }
+        if (ocppConnectorState.IsPluggedIn.Value == false)
+        {
+            settings.ConfirmedLoadPointCarCombinations.Remove(chargingConnectorId, out _);
+        }
+    }
+
+    /// <summary>
     /// Zeroes what the meter says is flowing, for a status that means nothing is.
     ///
     /// Power and current describe the same thing and have to agree: zeroing the power alone left the last measured
@@ -756,18 +833,6 @@ public sealed class OcppWebSocketConnectionHandlingService(
     {
         ocppConnectorState.ChargingPower.Update(timestamp, 0);
         ocppConnectorState.ChargingCurrent.Update(timestamp, 0);
-    }
-
-    private async Task<DtoOcppConnectorState> GetConnectorStateAsync(int databaseChargePointId, CancellationToken ct = default)
-    {
-        logger.LogTrace("{method}({chargingConnectorId})", nameof(GetConnectorStateAsync), databaseChargePointId);
-        DtoOcppConnectorState? state;
-        while (!settings.OcppConnectorStates.TryGetValue(databaseChargePointId, out state!))
-        {
-            logger.LogDebug("Waiting for connector state for ChargePoint {Id}", databaseChargePointId);
-            await Task.Delay(100, ct);   // poll every 100 ms (tweak as needed)
-        }
-        return state;
     }
 
     private async Task UpdateCacheBasedOnState(int databaseChargePointId, ChargePointStatus reqStatus,
