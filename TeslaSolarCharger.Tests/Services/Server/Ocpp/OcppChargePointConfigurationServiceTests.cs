@@ -218,6 +218,48 @@ public class OcppChargePointConfigurationServiceTests
         Assert.Empty(_changeRequests);
     }
 
+    [Theory]
+    //Compleo/innogy eBox professional: reports and stores the list with a space after each comma.
+    [InlineData("Power.Active.Import, Current.Import, Voltage")]
+    [InlineData(" Voltage ,Power.Active.Import,Current.Import ")]
+    [InlineData("Power.Active.Import,Current.Import,Voltage,")]
+    [InlineData("Power.Active.Import,Current.Import,Voltage")]
+    [InlineData("Voltage,Power.Active.Import,Current.Import")]
+    public async Task TheExpectedMeterValueDataIsNotChangedWhateverTheFormatting(string reported)
+    {
+        //Changed values answered with RebootRequired rebooted the eBox on every connect, as it stores the list with
+        //spaces again.
+        _chargePointValues[SampledDataKey] = reported;
+        _chargePointValues[AlignedDataKey] = reported;
+        ChargePointAnswersChangeConfiguration(_ => ConfigurationStatus.RebootRequired);
+
+        var result = await NewService().ConfigureMeterValues(ChargePointId, CancellationToken.None);
+
+        Assert.False(result.HasError);
+        Assert.Equal(new DtoChargePointMeterValueConfiguration(5, false), result.Data);
+        Assert.Empty(_changeRequests);
+    }
+
+    [Theory]
+    [InlineData("Power.Active.Import, Voltage")]
+    [InlineData("Power.Active.Import, Current.Import, Voltage, Temperature")]
+    [InlineData("Power.Active.Import Current.Import Voltage")]
+    [InlineData("")]
+    [InlineData(" , ")]
+    public async Task DifferentMeterValueDataIsStillChanged(string reported)
+    {
+        _chargePointValues[SampledDataKey] = reported;
+        _chargePointValues[AlignedDataKey] = reported;
+        ChargePointAnswersChangeConfiguration(_ => ConfigurationStatus.RebootRequired);
+
+        var result = await NewService().ConfigureMeterValues(ChargePointId, CancellationToken.None);
+
+        Assert.False(result.HasError);
+        Assert.Equal(new DtoChargePointMeterValueConfiguration(5, true), result.Data);
+        Assert.Equal(new[] { SampledDataKey, AlignedDataKey, }, _changeRequests.Select(r => r.Key));
+        Assert.All(_changeRequests, r => Assert.Equal("Power.Active.Import,Current.Import,Voltage", r.Value));
+    }
+
     [Fact]
     public async Task TheClockAlignedIntervalUsesTheConfiguredMaximum()
     {
