@@ -57,8 +57,8 @@ public class OcppChargePointConfigurationServiceTests
     private void ChargePointAnswersChangeConfiguration(Func<ChangeConfigurationRequest, ConfigurationStatus> answer)
     {
         _connection.Setup(c => c.SendRequestAsync<ChangeConfigurationResponse>(ChargePointId, "ChangeConfiguration",
-                It.IsAny<object>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((string _, string _, object request, CancellationToken _) =>
+                It.IsAny<object>(), It.IsAny<CancellationToken>(), It.IsAny<TimeSpan?>()))
+            .ReturnsAsync((string _, string _, object request, CancellationToken _, TimeSpan? _) =>
             {
                 var changeRequest = (ChangeConfigurationRequest)request;
                 _changeRequests.Add(changeRequest);
@@ -69,8 +69,8 @@ public class OcppChargePointConfigurationServiceTests
     private void ChargePointAnswersGetConfiguration()
     {
         _connection.Setup(c => c.SendRequestAsync<GetConfigurationResponse>(ChargePointId, "GetConfiguration",
-                It.IsAny<object>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((string _, string _, object request, CancellationToken _) =>
+                It.IsAny<object>(), It.IsAny<CancellationToken>(), It.IsAny<TimeSpan?>()))
+            .ReturnsAsync((string _, string _, object request, CancellationToken _, TimeSpan? _) =>
             {
                 var getRequest = (GetConfigurationRequest)request;
                 _getRequests.Add(getRequest);
@@ -161,7 +161,7 @@ public class OcppChargePointConfigurationServiceTests
     public async Task NoAnswerEndsTheStepsWithoutData()
     {
         _connection.Setup(c => c.SendRequestAsync<ChangeConfigurationResponse>(ChargePointId, "ChangeConfiguration",
-                It.IsAny<object>(), It.IsAny<CancellationToken>()))
+                It.IsAny<object>(), It.IsAny<CancellationToken>(), It.IsAny<TimeSpan?>()))
             .ThrowsAsync(new TimeoutException("no answer"));
 
         var result = await NewService().SetMeterValuesSampleIntervalConfiguration(ChargePointId, CancellationToken.None);
@@ -169,7 +169,7 @@ public class OcppChargePointConfigurationServiceTests
         Assert.True(result.HasError);
         Assert.Null(result.Data);
         _connection.Verify(c => c.SendRequestAsync<ChangeConfigurationResponse>(ChargePointId, "ChangeConfiguration",
-            It.IsAny<object>(), It.IsAny<CancellationToken>()), Times.Once);
+            It.IsAny<object>(), It.IsAny<CancellationToken>(), It.IsAny<TimeSpan?>()), Times.Once);
     }
 
     [Fact]
@@ -373,14 +373,14 @@ public class OcppChargePointConfigurationServiceTests
         _chargePointValues[IntervalKey] = "0";
         _chargePointValues[ClockAlignedIntervalKey] = "0";
         _connection.Setup(c => c.SendRequestAsync<ChangeConfigurationResponse>(ChargePointId, "ChangeConfiguration",
-                It.IsAny<object>(), It.IsAny<CancellationToken>()))
+                It.IsAny<object>(), It.IsAny<CancellationToken>(), It.IsAny<TimeSpan?>()))
             .ThrowsAsync(new TimeoutException("no answer"));
 
         var result = await NewService().ConfigureMeterValues(ChargePointId, CancellationToken.None);
 
         Assert.True(result.HasError);
         _connection.Verify(c => c.SendRequestAsync<ChangeConfigurationResponse>(ChargePointId, "ChangeConfiguration",
-            It.IsAny<object>(), It.IsAny<CancellationToken>()), Times.Once);
+            It.IsAny<object>(), It.IsAny<CancellationToken>(), It.IsAny<TimeSpan?>()), Times.Once);
         Assert.Single(_getRequests);
     }
 
@@ -390,7 +390,7 @@ public class OcppChargePointConfigurationServiceTests
         _chargePointValues[ClockAlignedIntervalKey] = "0";
         _chargePointValues[SampledDataKey] = "Voltage";
         _connection.Setup(c => c.SendRequestAsync<ChangeConfigurationResponse>(ChargePointId, "ChangeConfiguration",
-                It.IsAny<object>(), It.IsAny<CancellationToken>()))
+                It.IsAny<object>(), It.IsAny<CancellationToken>(), It.IsAny<TimeSpan?>()))
             .ThrowsAsync(new TimeoutException("no answer"));
 
         var result = await NewService().ConfigureMeterValues(ChargePointId, CancellationToken.None);
@@ -399,15 +399,15 @@ public class OcppChargePointConfigurationServiceTests
         //Interval and clock aligned interval were read, nothing after the unanswered change.
         Assert.Equal(new[] { IntervalKey, ClockAlignedIntervalKey, }, _getRequests.Select(r => r.Key!.Single()));
         _connection.Verify(c => c.SendRequestAsync<ChangeConfigurationResponse>(ChargePointId, "ChangeConfiguration",
-            It.IsAny<object>(), It.IsAny<CancellationToken>()), Times.Once);
+            It.IsAny<object>(), It.IsAny<CancellationToken>(), It.IsAny<TimeSpan?>()), Times.Once);
     }
 
     [Fact]
     public async Task AnUnreadableLaterKeyIsAnError()
     {
         _connection.Setup(c => c.SendRequestAsync<GetConfigurationResponse>(ChargePointId, "GetConfiguration",
-                It.IsAny<object>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((string _, string _, object request, CancellationToken _) =>
+                It.IsAny<object>(), It.IsAny<CancellationToken>(), It.IsAny<TimeSpan?>()))
+            .ReturnsAsync((string _, string _, object request, CancellationToken _, TimeSpan? _) =>
             {
                 var key = ((GetConfigurationRequest)request).Key!.Single();
                 _getRequests.Add((GetConfigurationRequest)request);
@@ -483,7 +483,7 @@ public class OcppChargePointConfigurationServiceTests
     {
         //A charge point that does not answer at all is still not used.
         _connection.Setup(c => c.SendRequestAsync<GetConfigurationResponse>(ChargePointId, "GetConfiguration",
-                It.IsAny<object>(), It.IsAny<CancellationToken>()))
+                It.IsAny<object>(), It.IsAny<CancellationToken>(), It.IsAny<TimeSpan?>()))
             .ThrowsAsync(new TimeoutException("no answer"));
 
         var result = await NewService().CanSwitchBetween1And3Phases(ChargePointId, CancellationToken.None);
@@ -496,7 +496,7 @@ public class OcppChargePointConfigurationServiceTests
     public async Task AnUnreadableConfigurationIsAnError()
     {
         _connection.Setup(c => c.SendRequestAsync<GetConfigurationResponse>(ChargePointId, "GetConfiguration",
-                It.IsAny<object>(), It.IsAny<CancellationToken>()))
+                It.IsAny<object>(), It.IsAny<CancellationToken>(), It.IsAny<TimeSpan?>()))
             .ThrowsAsync(new TimeoutException("no answer"));
 
         var result = await NewService().ConfigureMeterValues(ChargePointId, CancellationToken.None);
@@ -504,5 +504,36 @@ public class OcppChargePointConfigurationServiceTests
         Assert.True(result.HasError);
         Assert.Null(result.Data);
         Assert.Empty(_changeRequests);
+    }
+
+    [Fact]
+    public async Task ReadingAndChangingTheConfigurationWaitsLongerForTheAnswer()
+    {
+        //A charge point that takes 5 to 9 seconds per GetConfiguration must not be refused over the 10 second default.
+        _chargePointValues[IntervalKey] = "15";
+
+        await NewService().ConfigureMeterValues(ChargePointId, CancellationToken.None);
+
+        Assert.NotEmpty(_getRequests);
+        Assert.NotEmpty(_changeRequests);
+        _connection.Verify(c => c.SendRequestAsync<GetConfigurationResponse>(ChargePointId, "GetConfiguration",
+            It.IsAny<object>(), It.IsAny<CancellationToken>(), It.Is<TimeSpan?>(t => t != OcppChargePointConfigurationService.ConfigurationRoundTripTimeout)), Times.Never);
+        _connection.Verify(c => c.SendRequestAsync<ChangeConfigurationResponse>(ChargePointId, "ChangeConfiguration",
+            It.IsAny<object>(), It.IsAny<CancellationToken>(), It.Is<TimeSpan?>(t => t != OcppChargePointConfigurationService.ConfigurationRoundTripTimeout)), Times.Never);
+    }
+
+    [Fact]
+    public async Task TriggerAndResetKeepTheDefaultTimeout()
+    {
+        var service = NewService();
+
+        await service.TriggerStatusNotification(ChargePointId, CancellationToken.None);
+        await service.TriggerMeterValues(ChargePointId, CancellationToken.None);
+        await service.RebootCharger(ChargePointId, CancellationToken.None);
+
+        _connection.Verify(c => c.SendRequestAsync<TriggerMessageResponse>(ChargePointId, "TriggerMessage",
+            It.IsAny<object>(), It.IsAny<CancellationToken>(), null), Times.Exactly(2));
+        _connection.Verify(c => c.SendRequestAsync<ResetResponse>(ChargePointId, "Reset",
+            It.IsAny<object>(), It.IsAny<CancellationToken>(), null), Times.Once);
     }
 }

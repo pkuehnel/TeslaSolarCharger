@@ -258,8 +258,8 @@ public class AddChargingStationMeterValueSampleIntervalTests : TestBase
     {
         var sentActions = new List<string>();
         var connection = new Mock<IOcppWebSocketConnectionHandlingService>();
-        connection.Setup(c => c.SendRequestAsync<GetConfigurationResponse>(ChargePointId, "GetConfiguration", It.IsAny<object>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((string _, string action, object request, CancellationToken _) =>
+        connection.Setup(c => c.SendRequestAsync<GetConfigurationResponse>(ChargePointId, "GetConfiguration", It.IsAny<object>(), It.IsAny<CancellationToken>(), It.IsAny<TimeSpan?>()))
+            .ReturnsAsync((string _, string action, object request, CancellationToken _, TimeSpan? _) =>
             {
                 sentActions.Add(action);
                 var key = ((GetConfigurationRequest)request).Key!.Single();
@@ -267,14 +267,14 @@ public class AddChargingStationMeterValueSampleIntervalTests : TestBase
                     ? new GetConfigurationResponse { ConfigurationKey = new List<KeyValue> { new() { Key = key, Value = value, }, }, }
                     : new GetConfigurationResponse { ConfigurationKey = new List<KeyValue>(), UnknownKey = new List<string> { key, }, };
             });
-        connection.Setup(c => c.SendRequestAsync<ChangeConfigurationResponse>(ChargePointId, "ChangeConfiguration", It.IsAny<object>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((string _, string action, object request, CancellationToken _) =>
+        connection.Setup(c => c.SendRequestAsync<ChangeConfigurationResponse>(ChargePointId, "ChangeConfiguration", It.IsAny<object>(), It.IsAny<CancellationToken>(), It.IsAny<TimeSpan?>()))
+            .ReturnsAsync((string _, string action, object request, CancellationToken _, TimeSpan? _) =>
             {
                 sentActions.Add(action);
                 return new ChangeConfigurationResponse { Status = answer((ChangeConfigurationRequest)request), };
             });
-        connection.Setup(c => c.SendRequestAsync<ResetResponse>(ChargePointId, "Reset", It.IsAny<object>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((string _, string action, object _, CancellationToken _) =>
+        connection.Setup(c => c.SendRequestAsync<ResetResponse>(ChargePointId, "Reset", It.IsAny<object>(), It.IsAny<CancellationToken>(), It.IsAny<TimeSpan?>()))
+            .ReturnsAsync((string _, string action, object _, CancellationToken _, TimeSpan? _) =>
             {
                 sentActions.Add(action);
                 return new ResetResponse { Status = ResetStatus.Accepted, };

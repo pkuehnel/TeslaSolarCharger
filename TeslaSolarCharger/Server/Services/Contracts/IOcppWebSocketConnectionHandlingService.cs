@@ -13,5 +13,6 @@ public interface IOcppWebSocketConnectionHandlingService
     Task<TResp> SendRequestAsync<TResp>(string chargePointIdentifier,
         string action,
         object requestPayload,
-        CancellationToken outerCt);
+        CancellationToken outerCt,
+        TimeSpan? roundTripTimeout = null);
 }
