@@ -22,14 +22,14 @@ namespace TeslaSolarCharger.Tests.Services.Server;
 
 /// <summary>
 /// Which car and connector powers count as charging at home (issue #2988: the last values of an unmanaged car were
-/// counted forever).
+/// counted forever; unmanaged cars never count, whatever the vehicle data source).
 /// </summary>
 public class LoadPointManagementServiceChargingDetailsTests : TestBase
 {
     private const int CarId = 1;
     private const int ConnectorId = 2;
     //The last values of the car in the issue: 6 A * 226 V * 3 phases (2 reported phases count as 3).
-    private const int ReportedStaleChargingPower = 4068;
+    private const int ReportedChargingPower = 4068;
 
     private readonly Settings _settings = new();
     private static readonly DateTime LastLogTimestamp = new(2023, 1, 20, 10, 35, 0, DateTimeKind.Utc);
@@ -41,9 +41,14 @@ public class LoadPointManagementServiceChargingDetailsTests : TestBase
         Mock.Mock<IGenericValueService>().Setup(s => s.GetSourceValues(It.IsAny<bool>())).Returns([]);
     }
 
-    [Fact]
-    public async Task IgnoresTheStaleChargingPowerOfAnUnmanagedCar_WhileVehicleDataComesFromTesla()
+    //Vehicle data from Tesla (Fleet API, Fleet Telemetry, BLE) stops updating an unmanaged car, TeslaMate keeps updating it.
+    //Unmanaged cars must not count with either data source.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task IgnoresTheChargingPowerOfAnUnmanagedCar(bool vehicleDataFromTesla)
     {
+        UseVehicleDataFromTesla(vehicleDataFromTesla);
         _settings.Cars.Add(CreateCarWithReportedValues(shouldBeManaged: false));
 
         var loadPoints = await CreateService().GetLoadPointsWithChargingDetails();
@@ -51,44 +56,39 @@ public class LoadPointManagementServiceChargingDetailsTests : TestBase
         Assert.Empty(loadPoints);
     }
 
-    [Fact]
-    public async Task CountsTheChargingPowerOfAManagedCar_AlsoWhenItDrawsPowerWithoutCharging()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CountsTheChargingPowerOfAManagedCar_AlsoWhenItDrawsPowerWithoutCharging(bool vehicleDataFromTesla)
     {
+        UseVehicleDataFromTesla(vehicleDataFromTesla);
         //A car drawing power while plugged in, for example for heating, reports IsCharging false.
         _settings.Cars.Add(CreateCarWithReportedValues(shouldBeManaged: true));
 
         var loadPoint = Assert.Single(await CreateService().GetLoadPointsWithChargingDetails());
 
         Assert.Equal(CarId, loadPoint.CarId);
-        Assert.Equal(ReportedStaleChargingPower, loadPoint.ChargingPower);
+        Assert.Equal(ReportedChargingPower, loadPoint.ChargingPower);
         Assert.False(loadPoint.IsChargingAtHome);
     }
 
     [Theory]
-    [InlineData(false)]
     [InlineData(true)]
-    public async Task KeepsCountingCars_WhileTeslaMateUpdatesTheirValues(bool shouldBeManaged)
+    [InlineData(false)]
+    public async Task TreatsAnUnknownManagedStateAsUnmanaged(bool vehicleDataFromTesla)
     {
-        UseVehicleDataFromTesla(false);
-        _settings.Cars.Add(CreateCarWithReportedValues(shouldBeManaged));
-
-        var loadPoint = Assert.Single(await CreateService().GetLoadPointsWithChargingDetails());
-
-        Assert.Equal(CarId, loadPoint.CarId);
-        Assert.Equal(ReportedStaleChargingPower, loadPoint.ChargingPower);
-    }
-
-    [Fact]
-    public async Task TreatsAnUnknownManagedStateAsUnmanaged()
-    {
+        UseVehicleDataFromTesla(vehicleDataFromTesla);
         _settings.Cars.Add(CreateCarWithReportedValues(shouldBeManaged: null));
 
         Assert.Empty(await CreateService().GetLoadPointsWithChargingDetails());
     }
 
-    [Fact]
-    public async Task OnlyCountsTheManagedCar_WhenAManagedAndAnUnmanagedCarReportPower()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OnlyCountsTheManagedCar_WhenAManagedAndAnUnmanagedCarReportPower(bool vehicleDataFromTesla)
     {
+        UseVehicleDataFromTesla(vehicleDataFromTesla);
         const int unmanagedCarId = CarId + 1;
         _settings.Cars.Add(CreateCarWithReportedValues(shouldBeManaged: true));
         _settings.Cars.Add(CreateCarWithReportedValues(shouldBeManaged: false, unmanagedCarId));
@@ -97,7 +97,7 @@ public class LoadPointManagementServiceChargingDetailsTests : TestBase
         var loadPoint = Assert.Single(await CreateService().GetLoadPointsWithChargingDetails());
 
         Assert.Equal(CarId, loadPoint.CarId);
-        Assert.Equal(ReportedStaleChargingPower, pvValues.CarCombinedChargingPowerAtHome);
+        Assert.Equal(ReportedChargingPower, pvValues.CarCombinedChargingPowerAtHome);
     }
 
     [Fact]
@@ -110,9 +110,12 @@ public class LoadPointManagementServiceChargingDetailsTests : TestBase
         Assert.Empty(await CreateService().GetLoadPointsWithChargingDetails());
     }
 
-    [Fact]
-    public async Task StillCountsAChargingConnector_NextToAnUnmanagedCar()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task StillCountsAChargingConnector_NextToAnUnmanagedCar(bool vehicleDataFromTesla)
     {
+        UseVehicleDataFromTesla(vehicleDataFromTesla);
         _settings.Cars.Add(CreateCarWithReportedValues(shouldBeManaged: false));
         var connectorState = new DtoOcppConnectorState();
         connectorState.ChargingPower.Update(CurrentFakeDate, 2500);
@@ -125,9 +128,12 @@ public class LoadPointManagementServiceChargingDetailsTests : TestBase
         Assert.Equal(2500, loadPoint.ChargingPower);
     }
 
-    [Fact]
-    public async Task TheHomePageDoesNotShowTheStaleChargingPowerOfAnUnmanagedCar()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheHomePageDoesNotShowTheChargingPowerOfAnUnmanagedCar(bool vehicleDataFromTesla)
     {
+        UseVehicleDataFromTesla(vehicleDataFromTesla);
         _settings.Cars.Add(CreateCarWithReportedValues(shouldBeManaged: false));
 
         var pvValues = await CreateIndexService().GetPvValues();
@@ -142,15 +148,19 @@ public class LoadPointManagementServiceChargingDetailsTests : TestBase
 
         var pvValues = await CreateIndexService().GetPvValues();
 
-        Assert.Equal(ReportedStaleChargingPower, pvValues.CarCombinedChargingPowerAtHome);
+        Assert.Equal(ReportedChargingPower, pvValues.CarCombinedChargingPowerAtHome);
     }
 
     [Theory]
-    [InlineData(false, 0)]
-    [InlineData(true, ReportedStaleChargingPower)]
-    public async Task AfterARestart_OnlyAManagedCarCountsWithTheValuesRestoredFromTheCarValueLogs(bool shouldBeManaged, int expectedChargingPower)
+    [InlineData(false, true, 0)]
+    [InlineData(false, false, 0)]
+    [InlineData(true, true, ReportedChargingPower)]
+    [InlineData(true, false, ReportedChargingPower)]
+    public async Task AfterARestart_OnlyAManagedCarCountsWithTheValuesRestoredFromTheCarValueLogs(bool shouldBeManaged, bool vehicleDataFromTesla,
+        int expectedChargingPower)
     {
-        //The values of the issue, as stored in the car value logs by BLE before the car was set to unmanaged.
+        UseVehicleDataFromTesla(vehicleDataFromTesla);
+        //The last values of the car in the issue, as stored in the car value logs.
         Context.Cars.Add(new Car
         {
             Id = CarId,
@@ -177,7 +187,7 @@ public class LoadPointManagementServiceChargingDetailsTests : TestBase
         var pvValues = await CreateIndexService().GetPvValues();
 
         //The restore itself must still bring back the last values, only counting them is wrong for an unmanaged car.
-        Assert.Equal(ReportedStaleChargingPower, Assert.Single(_settings.Cars).ChargingPowerAtHome);
+        Assert.Equal(ReportedChargingPower, Assert.Single(_settings.Cars).ChargingPowerAtHome);
         Assert.Equal(expectedChargingPower, pvValues.CarCombinedChargingPowerAtHome);
     }
 
