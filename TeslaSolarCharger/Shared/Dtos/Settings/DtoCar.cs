@@ -70,8 +70,7 @@ public class DtoCar
 
     /// <summary>
     /// Calculated from the last known car values, which are not updated anymore for an unmanaged car whose data comes
-    /// from Tesla. ILoadPointManagementService.GetLoadPointsWithChargingDetails only counts it for cars whose values are
-    /// still updated.
+    /// from Tesla. ILoadPointManagementService.GetLoadPointsWithChargingDetails only counts it for managed cars.
     /// </summary>
     public int? ChargingPowerAtHome
     {

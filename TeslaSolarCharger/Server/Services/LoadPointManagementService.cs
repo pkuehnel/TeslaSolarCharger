@@ -196,11 +196,10 @@ public class LoadPointManagementService : ILoadPointManagementService
     public async Task<List<DtoLoadPointWithCurrentChargingValues>> GetLoadPointsWithChargingDetails()
     {
         _logger.LogTrace("{method}()", nameof(GetLoadPointsWithChargingDetails));
-        //While vehicle data comes from Tesla (Fleet API, Fleet Telemetry, BLE) nothing updates the values of an unmanaged car,
-        //so its last charging power would be counted forever, also after a restart as it is restored from the car value logs.
-        //TeslaMate keeps updating unmanaged cars, so they still count there.
-        var cars = _configurationWrapper.GetVehicleDataFromTesla() ? _settings.CarsToManage : _settings.Cars;
-        var carIds = cars
+        //Only managed cars count. Solar4Car does not control unmanaged cars, so their power must not be handed out to the managed
+        //load points. With Tesla as data source (Fleet API, Fleet Telemetry, BLE) their values are not even updated anymore, and
+        //their last charging power would be counted forever, also after a restart as it is restored from the car value logs.
+        var carIds = _settings.CarsToManage
             .Where(c => c.ChargingPowerAtHome > 0)
             .Select(c => c.Id)
             .ToHashSet();
