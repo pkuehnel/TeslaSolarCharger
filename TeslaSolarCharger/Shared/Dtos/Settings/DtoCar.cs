@@ -68,6 +68,11 @@ public class DtoCar
                                             && !(PluggedIn.LastChanged > refusedAt)
                                             && !(ChargerPilotCurrent.LastChanged > refusedAt);
 
+    /// <summary>
+    /// Calculated from the last known car values, which are not updated anymore for an unmanaged car whose data comes
+    /// from Tesla. ILoadPointManagementService.GetLoadPointsWithChargingDetails only counts it for cars whose values are
+    /// still updated.
+    /// </summary>
     public int? ChargingPowerAtHome
     {
         get
