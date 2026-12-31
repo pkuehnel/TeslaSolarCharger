@@ -196,7 +196,11 @@ public class LoadPointManagementService : ILoadPointManagementService
     public async Task<List<DtoLoadPointWithCurrentChargingValues>> GetLoadPointsWithChargingDetails()
     {
         _logger.LogTrace("{method}()", nameof(GetLoadPointsWithChargingDetails));
-        var carIds = _settings.Cars
+        //While vehicle data comes from Tesla (Fleet API, Fleet Telemetry, BLE) nothing updates the values of an unmanaged car,
+        //so its last charging power would be counted forever, also after a restart as it is restored from the car value logs.
+        //TeslaMate keeps updating unmanaged cars, so they still count there.
+        var cars = _configurationWrapper.GetVehicleDataFromTesla() ? _settings.CarsToManage : _settings.Cars;
+        var carIds = cars
             .Where(c => c.ChargingPowerAtHome > 0)
             .Select(c => c.Id)
             .ToHashSet();
