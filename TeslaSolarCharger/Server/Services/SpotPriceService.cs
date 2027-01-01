@@ -148,7 +148,7 @@ public class SpotPriceService : ISpotPriceService
     private async Task<DtoEnergyChartPrices?> GetEnergyChartPrices(DateTimeOffset fromDate, DateTimeOffset toDate, string regionCode)
     {
         var url = GenerateEnergyChartUrl(fromDate, toDate, regionCode);
-        var httpClient = _httpClientFactory.CreateClient(StaticConstants.HttpClientNameShortTimeout);
+        var httpClient = _httpClientFactory.CreateClient(StaticConstants.HttpClientNameDefaultTimeout);
         var response = await httpClient.GetAsync(url);
         response.EnsureSuccessStatusCode();
         var json = await response.Content.ReadAsStringAsync();
