@@ -1,6 +1,14 @@
-﻿using System;
+﻿using Microsoft.Extensions.DependencyInjection;
+using Moq;
+using System;
+using System.Net;
+using System.Net.Http;
+using System.Threading.Tasks;
+using TeslaSolarCharger.Model.Entities.TeslaSolarCharger;
+using TeslaSolarCharger.Server;
 using TeslaSolarCharger.Shared.Contracts;
 using TeslaSolarCharger.Shared.Enums;
+using TeslaSolarCharger.Shared.Resources;
 using Xunit;
 
 
@@ -77,5 +85,40 @@ public class SpotPriceService : TestBase
         var spotPriceService = Mock.Create<TeslaSolarCharger.Server.Services.SpotPriceService>();
         var url = spotPriceService.GenerateEnergyChartUrl(startDate, endDate, SpotPriceRegion.DE_LU.ToRegionCode());
         Assert.Equal("https://api.energy-charts.info/price?bzn=DE-LU&start=2025-10-25T23%3A00Z&end=2025-10-26T01%3A00Z", url);
+    }
+
+    [Fact]
+    public async Task UpdateSpotPrices_RequestsEnergyChartsWithDefaultTimeoutClient()
+    {
+        Context.ChargePrices.Add(new ChargePrice
+        {
+            ValidSince = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+            AddSpotPriceToGridPrice = true,
+            SpotPriceRegion = SpotPriceRegion.DE_LU,
+        });
+        await Context.SaveChangesAsync();
+        var handler = new CapturingHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("{\"unix_seconds\":[],\"price\":[],\"unit\":\"EUR / MWh\",\"deprecated\":false}"),
+        });
+        var httpClientFactory = Mock.Mock<IHttpClientFactory>();
+        httpClientFactory.Setup(f => f.CreateClient(StaticConstants.HttpClientNameDefaultTimeout))
+            .Returns(() => new HttpClient(handler, disposeHandler: false));
+
+        await Mock.Create<TeslaSolarCharger.Server.Services.SpotPriceService>().UpdateSpotPrices();
+
+        var request = Assert.Single(handler.Requests);
+        Assert.StartsWith("https://api.energy-charts.info/price?bzn=DE-LU&", request.Uri.ToString());
+        httpClientFactory.Verify(f => f.CreateClient(StaticConstants.HttpClientNameShortTimeout), Times.Never);
+    }
+
+    [Fact]
+    public void RegisteredHttpClients_HaveExpectedTimeouts()
+    {
+        using var serviceProvider = new ServiceCollection().AddMyDependencies().BuildServiceProvider();
+        var httpClientFactory = serviceProvider.GetRequiredService<IHttpClientFactory>();
+
+        Assert.Equal(TimeSpan.FromSeconds(100), httpClientFactory.CreateClient(StaticConstants.HttpClientNameDefaultTimeout).Timeout);
+        Assert.Equal(TimeSpan.FromSeconds(10), httpClientFactory.CreateClient(StaticConstants.HttpClientNameShortTimeout).Timeout);
     }
 }
