@@ -1,37 +1,40 @@
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
-using Newtonsoft.Json;
 using System.Globalization;
 using TeslaSolarCharger.Model.Contracts;
 using TeslaSolarCharger.Model.Entities.TeslaSolarCharger;
-using TeslaSolarCharger.Server.Dtos.EnergyCharts;
+using TeslaSolarCharger.Server.Dtos.Solar4CarBackend;
 using TeslaSolarCharger.Server.Services.Contracts;
 using TeslaSolarCharger.Shared.Contracts;
 using TeslaSolarCharger.Shared.Enums;
-using TeslaSolarCharger.Shared.Resources;
 using TeslaSolarCharger.Shared.Resources.Contracts;
 
 namespace TeslaSolarCharger.Server.Services;
 
 public class SpotPriceService : ISpotPriceService
 {
+    /// <summary>
+    /// The first request of a region loads all prices since 2020, which can take a while.
+    /// </summary>
+    private static readonly TimeSpan BackendRequestTimeout = TimeSpan.FromSeconds(100);
+
     private readonly ILogger<SpotPriceService> _logger;
     private readonly ITeslaSolarChargerContext _teslaSolarChargerContext;
     private readonly IDateTimeProvider _dateTimeProvider;
     private readonly IConstants _constants;
     private readonly IServiceScopeFactory _serviceScopeFactory;
-    private readonly IHttpClientFactory _httpClientFactory;
+    private readonly IBackendApiService _backendApiService;
 
     public SpotPriceService(ILogger<SpotPriceService> logger, ITeslaSolarChargerContext teslaSolarChargerContext,
         IDateTimeProvider dateTimeProvider, IConstants constants,
-        IServiceScopeFactory serviceScopeFactory, IHttpClientFactory httpClientFactory)
+        IServiceScopeFactory serviceScopeFactory, IBackendApiService backendApiService)
     {
         _logger = logger;
         _teslaSolarChargerContext = teslaSolarChargerContext;
         _dateTimeProvider = dateTimeProvider;
         _constants = constants;
         _serviceScopeFactory = serviceScopeFactory;
-        _httpClientFactory = httpClientFactory;
+        _backendApiService = backendApiService;
     }
 
     public async Task UpdateSpotPrices()
@@ -50,31 +53,37 @@ public class SpotPriceService : ISpotPriceService
             .Select(c => c.SpotPriceRegion)
             .ToHashSetAsync();
         var latestKnownSpotPriceTimes = await LatestKnownSpotPriceStartTime(regions).ConfigureAwait(false);
+        //The token lets the backend identify the installation, anonymous requests are still possible
+        var token = await _teslaSolarChargerContext.BackendTokens.SingleOrDefaultAsync().ConfigureAwait(false);
         foreach (var latestKnownSpotPriceTime in latestKnownSpotPriceTimes)
         {
-            DateTimeOffset? getPricesFrom = null;
-            if (latestKnownSpotPriceTime.Value != default)
+            var region = latestKnownSpotPriceTime.Key;
+            try
             {
-                getPricesFrom = latestKnownSpotPriceTime.Value;
+                var getPricesFrom = latestKnownSpotPriceTime.Value ?? _constants.FirstChargePriceTimeStamp;
+                var getPricesTo = _dateTimeProvider.DateTimeOffSetUtcNow().AddHours(48);
+                var receivedPrices = await GetBackendPrices(getPricesFrom, getPricesTo, region, token?.AccessToken).ConfigureAwait(false);
+                await AddSpotPricesToDatabase(getPricesFrom.AddTicks(1), receivedPrices, region);
             }
-            getPricesFrom ??= _constants.FirstChargePriceTimeStamp;
-            var getPricesTo = _dateTimeProvider.DateTimeOffSetUtcNow().AddHours(48);
-            var receivedPrices = await GetEnergyChartPrices(getPricesFrom.Value, getPricesTo, latestKnownSpotPriceTime.Key.ToRegionCode()).ConfigureAwait(false);
-            if (receivedPrices == null)
+            catch (Exception ex)
             {
-                _logger.LogWarning("Could not get energy chart prices for region {region} between {startDate} and {endDate}",
-                    latestKnownSpotPriceTime.Key, getPricesFrom.Value, getPricesTo);
-                continue;
+                _logger.LogError(ex, "Could not update spot prices for region {region}", region);
             }
-            await AddEnergyChartPricesToDatabase(getPricesFrom.Value.AddTicks(1), receivedPrices, latestKnownSpotPriceTime.Key);
         }
-        
     }
 
-    private async Task AddEnergyChartPricesToDatabase(DateTimeOffset earlieststartDate, DtoEnergyChartPrices energyChartPrices,
-        SpotPriceRegion chargePriceSpotPriceRegion)
+    private async Task AddSpotPricesToDatabase(DateTimeOffset earliestStartDate, List<DtoSpotPrice> backendPrices,
+        SpotPriceRegion region)
     {
-        var newSpotPrices = GenerateSpotPricesFromEnergyChartPrices(earlieststartDate, energyChartPrices, chargePriceSpotPriceRegion);
+        var newSpotPrices = backendPrices
+            .Where(p => p.ValidFrom >= earliestStartDate)
+            .Select(p => new SpotPrice
+            {
+                StartDate = p.ValidFrom.UtcDateTime,
+                Price = p.Price,
+                SpotPriceRegion = region,
+            })
+            .ToList();
 
         //Create batches as otherwise old raspis might crash
         foreach (var batch in newSpotPrices.Chunk(1000))
@@ -84,27 +93,6 @@ public class SpotPriceService : ISpotPriceService
             context.SpotPrices.AddRange(batch);
             await context.SaveChangesAsync().ConfigureAwait(false);
         }
-    }
-
-    internal List<SpotPrice> GenerateSpotPricesFromEnergyChartPrices(DateTimeOffset earlieststartDate,
-        DtoEnergyChartPrices energyChartPrices, SpotPriceRegion chargePriceSpotPriceRegion)
-    {
-        var newSpotPrices = new List<SpotPrice>();
-        for (var i = 0; i < energyChartPrices.unix_seconds.Count; i++)
-        {
-            var startDate = DateTimeOffset.FromUnixTimeSeconds(energyChartPrices.unix_seconds[i]);
-            if (startDate < earlieststartDate)
-            {
-                continue;
-            }
-            newSpotPrices.Add(new()
-            {
-                StartDate = startDate.UtcDateTime,
-                Price = energyChartPrices.price[i] / 1000,
-                SpotPriceRegion = chargePriceSpotPriceRegion,
-            });
-        }
-        return newSpotPrices;
     }
 
     private async Task<Dictionary<SpotPriceRegion, DateTimeOffset?>> LatestKnownSpotPriceStartTime(HashSet<SpotPriceRegion?> regions)
@@ -129,35 +117,28 @@ public class SpotPriceService : ISpotPriceService
         return result;
     }
 
-    internal string GenerateEnergyChartUrl(DateTimeOffset fromDate, DateTimeOffset toDate, string regionCode)
+    internal string GenerateBackendRequestUrlPart(DateTimeOffset fromDate, DateTimeOffset toDate, SpotPriceRegion region)
     {
-        const string baseUrl = "https://api.energy-charts.info/price";
-        const string dateFormat = "yyyy-MM-dd'T'HH:mm'Z'";
-        var fromDateString = fromDate.ToUniversalTime().ToString(dateFormat, CultureInfo.InvariantCulture);
-        var toDateString = toDate.ToUniversalTime().ToString(dateFormat, CultureInfo.InvariantCulture);
+        const string dateFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'";
         var query = new Dictionary<string, string?>
         {
-            ["bzn"] = regionCode,
-            ["start"] = fromDateString,
-            ["end"] = toDateString,
+            ["from"] = fromDate.ToUniversalTime().ToString(dateFormat, CultureInfo.InvariantCulture),
+            ["to"] = toDate.ToUniversalTime().ToString(dateFormat, CultureInfo.InvariantCulture),
+            ["region"] = region.ToString(),
         };
 
-        return QueryHelpers.AddQueryString(baseUrl, query);
+        return QueryHelpers.AddQueryString("SpotPrice/GetPrices", query);
     }
 
-    private async Task<DtoEnergyChartPrices?> GetEnergyChartPrices(DateTimeOffset fromDate, DateTimeOffset toDate, string regionCode)
+    private async Task<List<DtoSpotPrice>> GetBackendPrices(DateTimeOffset fromDate, DateTimeOffset toDate, SpotPriceRegion region, string? accessToken)
     {
-        var url = GenerateEnergyChartUrl(fromDate, toDate, regionCode);
-        var httpClient = _httpClientFactory.CreateClient(StaticConstants.HttpClientNameDefaultTimeout);
-        var response = await httpClient.GetAsync(url);
-        response.EnsureSuccessStatusCode();
-        var json = await response.Content.ReadAsStringAsync();
-        var prices = GetPrices(json);
-        return prices;
-    }
-
-    internal DtoEnergyChartPrices? GetPrices(string json)
-    {
-        return JsonConvert.DeserializeObject<DtoEnergyChartPrices>(json);
+        var url = GenerateBackendRequestUrlPart(fromDate, toDate, region);
+        var result = await _backendApiService.SendRequestToBackend<List<DtoSpotPrice>>(HttpMethod.Get, accessToken, url, null, BackendRequestTimeout)
+            .ConfigureAwait(false);
+        if (result.HasError)
+        {
+            throw new InvalidOperationException($"Could not get spot prices from backend: {result.ErrorMessage}");
+        }
+        return result.Data ?? [];
     }
 }
