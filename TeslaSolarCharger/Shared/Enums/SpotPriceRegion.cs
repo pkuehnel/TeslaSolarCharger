@@ -101,20 +101,4 @@ public static class SpotPriceRegionExtensions
         SpotPriceRegion.SK => "SK - Slovakia",
         _ => region.ToString(),
     };
-
-    public static string ToRegionCode(this SpotPriceRegion region) => region switch
-    {
-        SpotPriceRegion.DE_LU => "DE-LU",
-        SpotPriceRegion.DE_AT_LU => "DE-AT-LU",
-        SpotPriceRegion.IT_Calabria => "IT-Calabria",
-        SpotPriceRegion.IT_Centre_North => "IT-Centre-North",
-        SpotPriceRegion.IT_Centre_South => "IT-Centre-South",
-        SpotPriceRegion.IT_North => "IT-North",
-        SpotPriceRegion.IT_SACOAC => "IT-SACOAC",
-        SpotPriceRegion.IT_SACODC => "IT-SACODC",
-        SpotPriceRegion.IT_Sardinia => "IT-Sardinia",
-        SpotPriceRegion.IT_Sicily => "IT-Sicily",
-        SpotPriceRegion.IT_South => "IT-South",
-        _ => region.ToString().Replace("_", "-"),
-    };
 }

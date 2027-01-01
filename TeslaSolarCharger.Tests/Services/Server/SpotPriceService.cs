@@ -1,11 +1,16 @@
 ﻿using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using System;
-using System.Net;
+using System.Collections.Generic;
+using System.Linq;
 using System.Net.Http;
 using System.Threading.Tasks;
+using TeslaSolarCharger.Model.Contracts;
 using TeslaSolarCharger.Model.Entities.TeslaSolarCharger;
 using TeslaSolarCharger.Server;
+using TeslaSolarCharger.Server.Dtos;
+using TeslaSolarCharger.Server.Dtos.Solar4CarBackend;
+using TeslaSolarCharger.Server.Services.Contracts;
 using TeslaSolarCharger.Shared.Contracts;
 using TeslaSolarCharger.Shared.Enums;
 using TeslaSolarCharger.Shared.Resources;
@@ -16,100 +21,126 @@ namespace TeslaSolarCharger.Tests.Services.Server;
 
 public class SpotPriceService : TestBase
 {
+    private static readonly DateTimeOffset Now = new(2027, 1, 1, 12, 0, 0, TimeSpan.Zero);
+    private static readonly Guid InstallationId = Guid.Parse("8f1c2a4e-6b0d-4c3e-9a7f-1234567890ab");
+    private readonly List<(string? AccessToken, string Url, TimeSpan Timeout)> _backendRequests = [];
+
     public SpotPriceService(ITestOutputHelper outputHelper)
         : base(outputHelper)
     {
-    }
-
-    [Theory]
-    [InlineData(4.01, 1761433200, 0,  "{\r\n  \"license_info\": \"asdf\",\r\n  \"unix_seconds\": [\r\n    1761433200,\r\n    1761434100,\r\n    1761435000,\r\n    1761435900,\r\n    1761436800,\r\n    1761437700,\r\n    1761438600,\r\n    1761439500,\r\n    1761440400\r\n  ],\r\n  \"price\": [\r\n    4.01,\r\n    3.76,\r\n    3.75,\r\n    3.27,\r\n    3.99,\r\n    3.33,\r\n    3.04,\r\n    2.4,\r\n    2.89\r\n  ],\r\n  \"unit\": \"EUR / MWh\",\r\n  \"deprecated\": false\r\n}")]
-    [InlineData(3.76, 1761434100, 1,  "{\r\n  \"license_info\": \"asdf\",\r\n  \"unix_seconds\": [\r\n    1761433200,\r\n    1761434100,\r\n    1761435000,\r\n    1761435900,\r\n    1761436800,\r\n    1761437700,\r\n    1761438600,\r\n    1761439500,\r\n    1761440400\r\n  ],\r\n  \"price\": [\r\n    4.01,\r\n    3.76,\r\n    3.75,\r\n    3.27,\r\n    3.99,\r\n    3.33,\r\n    3.04,\r\n    2.4,\r\n    2.89\r\n  ],\r\n  \"unit\": \"EUR / MWh\",\r\n  \"deprecated\": false\r\n}")]
-    [InlineData(2.89, 1761440400, 8,  "{\r\n  \"license_info\": \"asdf\",\r\n  \"unix_seconds\": [\r\n    1761433200,\r\n    1761434100,\r\n    1761435000,\r\n    1761435900,\r\n    1761436800,\r\n    1761437700,\r\n    1761438600,\r\n    1761439500,\r\n    1761440400\r\n  ],\r\n  \"price\": [\r\n    4.01,\r\n    3.76,\r\n    3.75,\r\n    3.27,\r\n    3.99,\r\n    3.33,\r\n    3.04,\r\n    2.4,\r\n    2.89\r\n  ],\r\n  \"unit\": \"EUR / MWh\",\r\n  \"deprecated\": false\r\n}")]
-    public void Can_Generate_PriceFromJson(decimal expectedPrice, long unixTimeStampStart, int index, string json)
-    {
-        var spotPriceService = Mock.Create<TeslaSolarCharger.Server.Services.SpotPriceService>();
-        var spotPrice = spotPriceService.GetPrices(json);
-        Assert.NotNull(spotPrice);
-        Assert.Equal(expectedPrice, spotPrice.price[index]);
-        Assert.Equal(unixTimeStampStart, spotPrice.unix_seconds[index]);
-    }
-
-    [Theory]
-    [InlineData(true, 0.00401, 1761433200, "{\r\n  \"license_info\": \"asdf\",\r\n  \"unix_seconds\": [\r\n    1761433200,\r\n    1761434100,\r\n    1761435000,\r\n    1761435900,\r\n    1761436800,\r\n    1761437700,\r\n    1761438600,\r\n    1761439500,\r\n    1761440400\r\n  ],\r\n  \"price\": [\r\n    4.01,\r\n    3.76,\r\n    3.75,\r\n    3.27,\r\n    3.99,\r\n    3.33,\r\n    3.04,\r\n    2.4,\r\n    2.89\r\n  ],\r\n  \"unit\": \"EUR / MWh\",\r\n  \"deprecated\": false\r\n}")]
-    [InlineData(false, 0.00401, 1761433200, "{\r\n  \"license_info\": \"asdf\",\r\n  \"unix_seconds\": [\r\n    1761433200,\r\n    1761434100,\r\n    1761435000,\r\n    1761435900,\r\n    1761436800,\r\n    1761437700,\r\n    1761438600,\r\n    1761439500,\r\n    1761440400\r\n  ],\r\n  \"price\": [\r\n    4.01,\r\n    3.76,\r\n    3.75,\r\n    3.27,\r\n    3.99,\r\n    3.33,\r\n    3.04,\r\n    2.4,\r\n    2.89\r\n  ],\r\n  \"unit\": \"EUR / MWh\",\r\n  \"deprecated\": false\r\n}")]
-    [InlineData(true, 0.00376, 1761434100, "{\r\n  \"license_info\": \"asdf\",\r\n  \"unix_seconds\": [\r\n    1761433200,\r\n    1761434100,\r\n    1761435000,\r\n    1761435900,\r\n    1761436800,\r\n    1761437700,\r\n    1761438600,\r\n    1761439500,\r\n    1761440400\r\n  ],\r\n  \"price\": [\r\n    4.01,\r\n    3.76,\r\n    3.75,\r\n    3.27,\r\n    3.99,\r\n    3.33,\r\n    3.04,\r\n    2.4,\r\n    2.89\r\n  ],\r\n  \"unit\": \"EUR / MWh\",\r\n  \"deprecated\": false\r\n}")]
-    [InlineData(false, 0.00376, 1761434100, "{\r\n  \"license_info\": \"asdf\",\r\n  \"unix_seconds\": [\r\n    1761433200,\r\n    1761434100,\r\n    1761435000,\r\n    1761435900,\r\n    1761436800,\r\n    1761437700,\r\n    1761438600,\r\n    1761439500,\r\n    1761440400\r\n  ],\r\n  \"price\": [\r\n    4.01,\r\n    3.76,\r\n    3.75,\r\n    3.27,\r\n    3.99,\r\n    3.33,\r\n    3.04,\r\n    2.4,\r\n    2.89\r\n  ],\r\n  \"unit\": \"EUR / MWh\",\r\n  \"deprecated\": false\r\n}")]
-    [InlineData(true, 0.00289, 1761440400, "{\r\n  \"license_info\": \"asdf\",\r\n  \"unix_seconds\": [\r\n    1761433200,\r\n    1761434100,\r\n    1761435000,\r\n    1761435900,\r\n    1761436800,\r\n    1761437700,\r\n    1761438600,\r\n    1761439500,\r\n    1761440400\r\n  ],\r\n  \"price\": [\r\n    4.01,\r\n    3.76,\r\n    3.75,\r\n    3.27,\r\n    3.99,\r\n    3.33,\r\n    3.04,\r\n    2.4,\r\n    2.89\r\n  ],\r\n  \"unit\": \"EUR / MWh\",\r\n  \"deprecated\": false\r\n}")]
-    [InlineData(false, 0.00289, 1761440400, "{\r\n  \"license_info\": \"asdf\",\r\n  \"unix_seconds\": [\r\n    1761433200,\r\n    1761434100,\r\n    1761435000,\r\n    1761435900,\r\n    1761436800,\r\n    1761437700,\r\n    1761438600,\r\n    1761439500,\r\n    1761440400\r\n  ],\r\n  \"price\": [\r\n    4.01,\r\n    3.76,\r\n    3.75,\r\n    3.27,\r\n    3.99,\r\n    3.33,\r\n    3.04,\r\n    2.4,\r\n    2.89\r\n  ],\r\n  \"unit\": \"EUR / MWh\",\r\n  \"deprecated\": false\r\n}")]
-    public void Can_Generate_SpotPrice_From_AwattarPrice(bool shouldAddTick, decimal expectedPrice, long unixTimeStampStart, string json)
-    {
-        var spotPriceService = Mock.Create<TeslaSolarCharger.Server.Services.SpotPriceService>();
-        var energyChartPrices = spotPriceService.GetPrices(json);
-        Assert.NotNull(energyChartPrices);
-        var startDate = DateTimeOffset.FromUnixTimeSeconds(1761433200);
-        if (shouldAddTick)
-        {
-            startDate = startDate.AddTicks(1);
-        }
-        var region = SpotPriceRegion.BE;
-        var spotPrices = spotPriceService.GenerateSpotPricesFromEnergyChartPrices(startDate, energyChartPrices, region);
-        Assert.NotNull(spotPrices);
-        var counter = 0;
-        foreach (var spotPrice in spotPrices)
-        {
-            if (DateTimeOffset.FromUnixTimeSeconds(unixTimeStampStart) == new DateTimeOffset(spotPrice.StartDate, TimeSpan.Zero))
-            {
-                counter++;
-                Assert.Equal(expectedPrice, spotPrice.Price);
-            }
-        }
-
-        var shouldFindValue = ((!shouldAddTick) || (unixTimeStampStart > 1761433200));
-        Assert.Equal(shouldFindValue ? 1 : 0, counter);
+        Mock.Mock<IDateTimeProvider>().Setup(d => d.DateTimeOffSetUtcNow()).Returns(Now);
+        Mock.Mock<ITscConfigurationService>().Setup(c => c.GetInstallationId()).ReturnsAsync(InstallationId);
+        var serviceProvider = new Mock<IServiceProvider>();
+        serviceProvider.Setup(p => p.GetService(typeof(ITeslaSolarChargerContext))).Returns(Context);
+        var scope = new Mock<IServiceScope>();
+        scope.Setup(s => s.ServiceProvider).Returns(serviceProvider.Object);
+        Mock.Mock<IServiceScopeFactory>().Setup(f => f.CreateScope()).Returns(scope.Object);
     }
 
     [Fact]
-    public void Generates_Awattar_Url_With_DateTimeOffset()
+    public void GenerateBackendRequestUrlPart_UsesUtcTimesRegionNameAndInstallationId()
     {
-        var currentDate = new DateTimeOffset(2023, 3, 1, 10, 0, 0, TimeSpan.Zero);
-        Mock.Mock<IDateTimeProvider>()
-            .Setup(d => d.DateTimeOffSetNow())
-            .Returns(currentDate);
-        Mock.Mock<IConfigurationWrapper>()
-            .Setup(c => c.GetAwattarBaseUrl())
-            .Returns("https://api.awattar.de/v1/marketdata");
-
-        var startDate = new DateTimeOffset(2025, 10, 25, 23, 0, 0, TimeSpan.Zero);
-        var endDate = new DateTimeOffset(2025, 10, 26, 1, 0, 0, TimeSpan.Zero);
-
         var spotPriceService = Mock.Create<TeslaSolarCharger.Server.Services.SpotPriceService>();
-        var url = spotPriceService.GenerateEnergyChartUrl(startDate, endDate, SpotPriceRegion.DE_LU.ToRegionCode());
-        Assert.Equal("https://api.energy-charts.info/price?bzn=DE-LU&start=2025-10-25T23%3A00Z&end=2025-10-26T01%3A00Z", url);
+
+        var url = spotPriceService.GenerateBackendRequestUrlPart(new DateTimeOffset(2025, 10, 26, 1, 0, 0, TimeSpan.FromHours(2)),
+            new DateTimeOffset(2025, 10, 26, 1, 0, 0, TimeSpan.Zero), SpotPriceRegion.DE_LU, InstallationId);
+
+        Assert.Equal("SpotPrice/GetPrices?from=2025-10-25T23%3A00%3A00Z&to=2025-10-26T01%3A00%3A00Z&region=DE_LU&installationId=8f1c2a4e-6b0d-4c3e-9a7f-1234567890ab", url);
     }
 
     [Fact]
-    public async Task UpdateSpotPrices_RequestsEnergyChartsWithDefaultTimeoutClient()
+    public void BackendResponse_IsReadAsEuroPerKwhWithUtcStart()
+    {
+        // Shape as returned by the backend (Newtonsoft, camel case, region as number).
+        const string json = "[{\"validFrom\":\"2026-12-31T00:00:00+00:00\",\"validTo\":\"2026-12-31T00:15:00+00:00\",\"price\":0.1057,\"spotPriceRegion\":0}]";
+
+        var price = Assert.Single(Newtonsoft.Json.JsonConvert.DeserializeObject<List<DtoSpotPrice>>(json)!);
+
+        Assert.Equal(new DateTimeOffset(2026, 12, 31, 0, 0, 0, TimeSpan.Zero), price.ValidFrom);
+        Assert.Equal(0.1057m, price.Price);
+    }
+
+    [Fact]
+    public async Task UpdateSpotPrices_RequestsWholeRangeFromNewestStoredPrice_AndStoresOnlyNewerPrices()
+    {
+        await AddChargePrice(SpotPriceRegion.DE_LU);
+        var newestStored = new DateTime(2026, 12, 31, 22, 45, 0, DateTimeKind.Utc);
+        Context.SpotPrices.Add(new SpotPrice { StartDate = newestStored, Price = 0.1m, SpotPriceRegion = SpotPriceRegion.DE_LU, });
+        await Context.SaveChangesAsync();
+        SetupBackend(_ => Prices(newestStored, 0.1m, 0.2m, 0.3m));
+
+        await Mock.Create<TeslaSolarCharger.Server.Services.SpotPriceService>().UpdateSpotPrices();
+
+        var request = Assert.Single(_backendRequests);
+        Assert.Equal("SpotPrice/GetPrices?from=2026-12-31T22%3A45%3A00Z&to=2027-01-03T12%3A00%3A00Z&region=DE_LU&installationId=8f1c2a4e-6b0d-4c3e-9a7f-1234567890ab", request.Url);
+        Assert.Equal(TimeSpan.FromSeconds(100), request.Timeout);
+        Assert.Equal(
+            [(newestStored, 0.1m), (newestStored.AddMinutes(15), 0.2m), (newestStored.AddMinutes(30), 0.3m)],
+            Context.SpotPrices.OrderBy(p => p.StartDate).Select(p => new { p.StartDate, p.Price }).AsEnumerable().Select(p => (p.StartDate, p.Price)));
+    }
+
+    [Fact]
+    public async Task UpdateSpotPrices_WithoutStoredPrices_RequestsSinceFirstChargePriceTimeStamp_WithBackendToken()
+    {
+        await AddChargePrice(SpotPriceRegion.AT);
+        Context.BackendTokens.Add(new BackendToken("access-token", "refresh-token"));
+        await Context.SaveChangesAsync();
+        SetupBackend(_ => Prices(new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc), 0.1m, 0.2m));
+
+        await Mock.Create<TeslaSolarCharger.Server.Services.SpotPriceService>().UpdateSpotPrices();
+
+        var request = Assert.Single(_backendRequests);
+        Assert.Equal("access-token", request.AccessToken);
+        Assert.StartsWith("SpotPrice/GetPrices?from=2020-01-01T00%3A00%3A00Z&", request.Url);
+        // As before with energy-charts, prices are stored after the start of the requested range.
+        var storedPrice = Assert.Single(Context.SpotPrices);
+        Assert.Equal(new DateTime(2020, 1, 1, 0, 15, 0, DateTimeKind.Utc), storedPrice.StartDate);
+        Assert.Equal(SpotPriceRegion.AT, storedPrice.SpotPriceRegion);
+    }
+
+    [Fact]
+    public async Task UpdateSpotPrices_WithoutBackendToken_RequestsAnonymously()
+    {
+        await AddChargePrice(SpotPriceRegion.AT);
+        SetupBackend(_ => new Result<List<DtoSpotPrice>>([], null, null));
+
+        await Mock.Create<TeslaSolarCharger.Server.Services.SpotPriceService>().UpdateSpotPrices();
+
+        Assert.Null(Assert.Single(_backendRequests).AccessToken);
+        Assert.Empty(Context.SpotPrices);
+    }
+
+    [Fact]
+    public async Task UpdateSpotPrices_FailingRegion_DoesNotBlockOtherRegions()
+    {
+        await AddChargePrice(SpotPriceRegion.DE_LU);
+        await AddChargePrice(SpotPriceRegion.AT);
+        SetupBackend(url => url.Contains("region=DE_LU&")
+            ? new Result<List<DtoSpotPrice>>(null, "backend not reachable", null)
+            : Prices(new DateTime(2026, 12, 31, 0, 0, 0, DateTimeKind.Utc), 0.1m, 0.2m));
+
+        await Mock.Create<TeslaSolarCharger.Server.Services.SpotPriceService>().UpdateSpotPrices();
+
+        Assert.Equal(2, _backendRequests.Count);
+        Assert.All(Context.SpotPrices, p => Assert.Equal(SpotPriceRegion.AT, p.SpotPriceRegion));
+        Assert.Equal(2, Context.SpotPrices.Count());
+    }
+
+    [Fact]
+    public async Task UpdateSpotPrices_IgnoresChargePricesWithoutSpotPrice()
     {
         Context.ChargePrices.Add(new ChargePrice
         {
             ValidSince = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc),
-            AddSpotPriceToGridPrice = true,
+            AddSpotPriceToGridPrice = false,
             SpotPriceRegion = SpotPriceRegion.DE_LU,
         });
         await Context.SaveChangesAsync();
-        var handler = new CapturingHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
-        {
-            Content = new StringContent("{\"unix_seconds\":[],\"price\":[],\"unit\":\"EUR / MWh\",\"deprecated\":false}"),
-        });
-        var httpClientFactory = Mock.Mock<IHttpClientFactory>();
-        httpClientFactory.Setup(f => f.CreateClient(StaticConstants.HttpClientNameDefaultTimeout))
-            .Returns(() => new HttpClient(handler, disposeHandler: false));
+        SetupBackend(_ => new Result<List<DtoSpotPrice>>([], null, null));
 
         await Mock.Create<TeslaSolarCharger.Server.Services.SpotPriceService>().UpdateSpotPrices();
 
-        var request = Assert.Single(handler.Requests);
-        Assert.StartsWith("https://api.energy-charts.info/price?bzn=DE-LU&", request.Uri.ToString());
-        httpClientFactory.Verify(f => f.CreateClient(StaticConstants.HttpClientNameShortTimeout), Times.Never);
+        Assert.Empty(_backendRequests);
     }
 
     [Fact]
@@ -121,4 +152,33 @@ public class SpotPriceService : TestBase
         Assert.Equal(TimeSpan.FromSeconds(100), httpClientFactory.CreateClient(StaticConstants.HttpClientNameDefaultTimeout).Timeout);
         Assert.Equal(TimeSpan.FromSeconds(10), httpClientFactory.CreateClient(StaticConstants.HttpClientNameShortTimeout).Timeout);
     }
+
+    private async Task AddChargePrice(SpotPriceRegion region)
+    {
+        Context.ChargePrices.Add(new ChargePrice
+        {
+            ValidSince = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+            AddSpotPriceToGridPrice = true,
+            SpotPriceRegion = region,
+        });
+        await Context.SaveChangesAsync();
+    }
+
+    private void SetupBackend(Func<string, Result<List<DtoSpotPrice>>> responder)
+    {
+        Mock.Mock<IBackendApiService>()
+            .Setup(b => b.SendRequestToBackend<List<DtoSpotPrice>>(HttpMethod.Get, It.IsAny<string?>(), It.IsAny<string>(), null, It.IsAny<TimeSpan>()))
+            .ReturnsAsync((HttpMethod _, string? accessToken, string url, object? _, TimeSpan timeout) =>
+            {
+                _backendRequests.Add((accessToken, url, timeout));
+                return responder(url);
+            });
+    }
+
+    private static Result<List<DtoSpotPrice>> Prices(DateTime firstStart, params decimal[] prices) =>
+        new(prices.Select((price, index) => new DtoSpotPrice
+        {
+            ValidFrom = new DateTimeOffset(firstStart.AddMinutes(15 * index), TimeSpan.Zero),
+            Price = price,
+        }).ToList(), null, null);
 }
