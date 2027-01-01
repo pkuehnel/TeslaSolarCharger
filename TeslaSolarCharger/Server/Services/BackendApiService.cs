@@ -466,7 +466,7 @@ public class BackendApiService(
             }
             var response = await httpClient.SendAsync(request, cancellationTokenSource.Token).ConfigureAwait(false);
             var responseContentString = await response.Content.ReadAsStringAsync(cancellationTokenSource.Token).ConfigureAwait(false);
-            logger.LogTrace("Response: {responseContent}", responseContentString);
+            logger.LogTrace("Response: {responseContent}", ShortenForLog(responseContentString));
             if (response.IsSuccessStatusCode)
             {
                 if (typeof(T) != typeof(object))
@@ -513,6 +513,15 @@ public class BackendApiService(
             );
         }
 
+    }
+
+    /// <summary>
+    /// Large responses (e.g. all spot prices since 2020) would otherwise stay in the in-memory log.
+    /// </summary>
+    internal static string ShortenForLog(string content)
+    {
+        const int maxLength = 1000;
+        return content.Length <= maxLength ? content : $"{content[..maxLength]}... ({content.Length} characters)";
     }
 
     private string GenerateBackendFullRequestUrl(string requestUrlPart)

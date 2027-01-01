@@ -24,10 +24,12 @@ public class SpotPriceService : ISpotPriceService
     private readonly IConstants _constants;
     private readonly IServiceScopeFactory _serviceScopeFactory;
     private readonly IBackendApiService _backendApiService;
+    private readonly ITscConfigurationService _tscConfigurationService;
 
     public SpotPriceService(ILogger<SpotPriceService> logger, ITeslaSolarChargerContext teslaSolarChargerContext,
         IDateTimeProvider dateTimeProvider, IConstants constants,
-        IServiceScopeFactory serviceScopeFactory, IBackendApiService backendApiService)
+        IServiceScopeFactory serviceScopeFactory, IBackendApiService backendApiService,
+        ITscConfigurationService tscConfigurationService)
     {
         _logger = logger;
         _teslaSolarChargerContext = teslaSolarChargerContext;
@@ -35,6 +37,7 @@ public class SpotPriceService : ISpotPriceService
         _constants = constants;
         _serviceScopeFactory = serviceScopeFactory;
         _backendApiService = backendApiService;
+        _tscConfigurationService = tscConfigurationService;
     }
 
     public async Task UpdateSpotPrices()
@@ -53,8 +56,9 @@ public class SpotPriceService : ISpotPriceService
             .Select(c => c.SpotPriceRegion)
             .ToHashSetAsync();
         var latestKnownSpotPriceTimes = await LatestKnownSpotPriceStartTime(regions).ConfigureAwait(false);
-        //The token lets the backend identify the installation, anonymous requests are still possible
+        //Token (if logged in) and installation ID let the backend identify the installation, so anonymous access can be blocked later
         var token = await _teslaSolarChargerContext.BackendTokens.SingleOrDefaultAsync().ConfigureAwait(false);
+        var installationId = await _tscConfigurationService.GetInstallationId().ConfigureAwait(false);
         foreach (var latestKnownSpotPriceTime in latestKnownSpotPriceTimes)
         {
             var region = latestKnownSpotPriceTime.Key;
@@ -62,7 +66,7 @@ public class SpotPriceService : ISpotPriceService
             {
                 var getPricesFrom = latestKnownSpotPriceTime.Value ?? _constants.FirstChargePriceTimeStamp;
                 var getPricesTo = _dateTimeProvider.DateTimeOffSetUtcNow().AddHours(48);
-                var receivedPrices = await GetBackendPrices(getPricesFrom, getPricesTo, region, token?.AccessToken).ConfigureAwait(false);
+                var receivedPrices = await GetBackendPrices(getPricesFrom, getPricesTo, region, installationId, token?.AccessToken).ConfigureAwait(false);
                 await AddSpotPricesToDatabase(getPricesFrom.AddTicks(1), receivedPrices, region);
             }
             catch (Exception ex)
@@ -117,7 +121,7 @@ public class SpotPriceService : ISpotPriceService
         return result;
     }
 
-    internal string GenerateBackendRequestUrlPart(DateTimeOffset fromDate, DateTimeOffset toDate, SpotPriceRegion region)
+    internal string GenerateBackendRequestUrlPart(DateTimeOffset fromDate, DateTimeOffset toDate, SpotPriceRegion region, Guid installationId)
     {
         const string dateFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'";
         var query = new Dictionary<string, string?>
@@ -125,14 +129,16 @@ public class SpotPriceService : ISpotPriceService
             ["from"] = fromDate.ToUniversalTime().ToString(dateFormat, CultureInfo.InvariantCulture),
             ["to"] = toDate.ToUniversalTime().ToString(dateFormat, CultureInfo.InvariantCulture),
             ["region"] = region.ToString(),
+            ["installationId"] = installationId.ToString(),
         };
 
         return QueryHelpers.AddQueryString("SpotPrice/GetPrices", query);
     }
 
-    private async Task<List<DtoSpotPrice>> GetBackendPrices(DateTimeOffset fromDate, DateTimeOffset toDate, SpotPriceRegion region, string? accessToken)
+    private async Task<List<DtoSpotPrice>> GetBackendPrices(DateTimeOffset fromDate, DateTimeOffset toDate, SpotPriceRegion region,
+        Guid installationId, string? accessToken)
     {
-        var url = GenerateBackendRequestUrlPart(fromDate, toDate, region);
+        var url = GenerateBackendRequestUrlPart(fromDate, toDate, region, installationId);
         var result = await _backendApiService.SendRequestToBackend<List<DtoSpotPrice>>(HttpMethod.Get, accessToken, url, null, BackendRequestTimeout)
             .ConfigureAwait(false);
         if (result.HasError)

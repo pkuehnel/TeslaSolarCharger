@@ -134,4 +134,14 @@ public class BackendApiService : TestBase
         Context.BackendTokens.Add(new BackendToken(AccessToken, "backendRefreshToken") { ExpiresAtUtc = CurrentFakeDate.AddHours(1), });
         await Context.SaveChangesAsync();
     }
+
+    [Fact]
+    public void ShortenForLog_KeepsShortContent_AndCutsLongContent()
+    {
+        Assert.Equal("short", TeslaSolarCharger.Server.Services.BackendApiService.ShortenForLog("short"));
+
+        var shortened = TeslaSolarCharger.Server.Services.BackendApiService.ShortenForLog(new string('x', 5000));
+
+        Assert.Equal(new string('x', 1000) + "... (5000 characters)", shortened);
+    }
 }

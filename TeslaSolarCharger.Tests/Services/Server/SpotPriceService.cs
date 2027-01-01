@@ -22,12 +22,14 @@ namespace TeslaSolarCharger.Tests.Services.Server;
 public class SpotPriceService : TestBase
 {
     private static readonly DateTimeOffset Now = new(2027, 1, 1, 12, 0, 0, TimeSpan.Zero);
+    private static readonly Guid InstallationId = Guid.Parse("8f1c2a4e-6b0d-4c3e-9a7f-1234567890ab");
     private readonly List<(string? AccessToken, string Url, TimeSpan Timeout)> _backendRequests = [];
 
     public SpotPriceService(ITestOutputHelper outputHelper)
         : base(outputHelper)
     {
         Mock.Mock<IDateTimeProvider>().Setup(d => d.DateTimeOffSetUtcNow()).Returns(Now);
+        Mock.Mock<ITscConfigurationService>().Setup(c => c.GetInstallationId()).ReturnsAsync(InstallationId);
         var serviceProvider = new Mock<IServiceProvider>();
         serviceProvider.Setup(p => p.GetService(typeof(ITeslaSolarChargerContext))).Returns(Context);
         var scope = new Mock<IServiceScope>();
@@ -36,14 +38,26 @@ public class SpotPriceService : TestBase
     }
 
     [Fact]
-    public void GenerateBackendRequestUrlPart_UsesUtcTimesAndRegionName()
+    public void GenerateBackendRequestUrlPart_UsesUtcTimesRegionNameAndInstallationId()
     {
         var spotPriceService = Mock.Create<TeslaSolarCharger.Server.Services.SpotPriceService>();
 
         var url = spotPriceService.GenerateBackendRequestUrlPart(new DateTimeOffset(2025, 10, 26, 1, 0, 0, TimeSpan.FromHours(2)),
-            new DateTimeOffset(2025, 10, 26, 1, 0, 0, TimeSpan.Zero), SpotPriceRegion.DE_LU);
+            new DateTimeOffset(2025, 10, 26, 1, 0, 0, TimeSpan.Zero), SpotPriceRegion.DE_LU, InstallationId);
 
-        Assert.Equal("SpotPrice/GetPrices?from=2025-10-25T23%3A00%3A00Z&to=2025-10-26T01%3A00%3A00Z&region=DE_LU", url);
+        Assert.Equal("SpotPrice/GetPrices?from=2025-10-25T23%3A00%3A00Z&to=2025-10-26T01%3A00%3A00Z&region=DE_LU&installationId=8f1c2a4e-6b0d-4c3e-9a7f-1234567890ab", url);
+    }
+
+    [Fact]
+    public void BackendResponse_IsReadAsEuroPerKwhWithUtcStart()
+    {
+        // Shape as returned by the backend (Newtonsoft, camel case, region as number).
+        const string json = "[{\"validFrom\":\"2026-12-31T00:00:00+00:00\",\"validTo\":\"2026-12-31T00:15:00+00:00\",\"price\":0.1057,\"spotPriceRegion\":0}]";
+
+        var price = Assert.Single(Newtonsoft.Json.JsonConvert.DeserializeObject<List<DtoSpotPrice>>(json)!);
+
+        Assert.Equal(new DateTimeOffset(2026, 12, 31, 0, 0, 0, TimeSpan.Zero), price.ValidFrom);
+        Assert.Equal(0.1057m, price.Price);
     }
 
     [Fact]
@@ -58,7 +72,7 @@ public class SpotPriceService : TestBase
         await Mock.Create<TeslaSolarCharger.Server.Services.SpotPriceService>().UpdateSpotPrices();
 
         var request = Assert.Single(_backendRequests);
-        Assert.Equal("SpotPrice/GetPrices?from=2026-12-31T22%3A45%3A00Z&to=2027-01-03T12%3A00%3A00Z&region=DE_LU", request.Url);
+        Assert.Equal("SpotPrice/GetPrices?from=2026-12-31T22%3A45%3A00Z&to=2027-01-03T12%3A00%3A00Z&region=DE_LU&installationId=8f1c2a4e-6b0d-4c3e-9a7f-1234567890ab", request.Url);
         Assert.Equal(TimeSpan.FromSeconds(100), request.Timeout);
         Assert.Equal(
             [(newestStored, 0.1m), (newestStored.AddMinutes(15), 0.2m), (newestStored.AddMinutes(30), 0.3m)],
@@ -101,7 +115,7 @@ public class SpotPriceService : TestBase
     {
         await AddChargePrice(SpotPriceRegion.DE_LU);
         await AddChargePrice(SpotPriceRegion.AT);
-        SetupBackend(url => url.EndsWith("region=DE_LU")
+        SetupBackend(url => url.Contains("region=DE_LU&")
             ? new Result<List<DtoSpotPrice>>(null, "backend not reachable", null)
             : Prices(new DateTime(2026, 12, 31, 0, 0, 0, DateTimeKind.Utc), 0.1m, 0.2m));
 
